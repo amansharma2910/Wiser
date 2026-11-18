@@ -1,0 +1,101 @@
+"""Shared process bootstrap.
+
+Each of the four modules has its own entrypoint, per ADR 0002. They all need
+the same five things first: logging, a clock, a database pool, telemetry and
+an alerter. That wiring lives here so the entrypoints stay thin and so
+changing it once changes it everywhere.
+
+This module deliberately knows nothing about the four modules themselves. It
+builds ports, not services.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import signal
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from wiser.alerts.base import AlertSender
+from wiser.alerts.service import Alerter
+from wiser.clock import Clock
+from wiser.config import Settings, get_settings
+from wiser.db import Database
+from wiser.factories import (
+    build_alert_sender,
+    build_clock,
+    build_database,
+    build_telemetry,
+)
+from wiser.faults import warn_if_configured
+from wiser.logging import configure_logging, get_logger
+from wiser.telemetry.base import Telemetry
+
+log = get_logger(__name__)
+
+
+@dataclass
+class Runtime:
+    settings: Settings
+    clock: Clock
+    db: Database
+    telemetry: Telemetry
+    alert_sender: AlertSender
+    alerter: Alerter
+
+    async def aclose(self) -> None:
+        await self.telemetry.close()
+        await self.alert_sender.close()
+        await self.db.close()
+
+
+async def build_runtime(settings: Settings | None = None, *, connect: bool = True) -> Runtime:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
+    warn_if_configured(settings.fault_injection)
+    clock = build_clock()
+    db = build_database(settings)
+    if connect:
+        await db.connect()
+    telemetry = build_telemetry(settings)
+    await telemetry.start()
+    alert_sender = build_alert_sender(settings)
+    alerter = Alerter(alert_sender, telemetry=telemetry, db=db, clock=clock)
+    return Runtime(
+        settings=settings,
+        clock=clock,
+        db=db,
+        telemetry=telemetry,
+        alert_sender=alert_sender,
+        alerter=alerter,
+    )
+
+
+def run_until_signalled(main: Callable[[Runtime], Awaitable[None]], *, name: str) -> None:
+    """Run one module until SIGTERM or SIGINT, then shut down cleanly."""
+
+    async def _run() -> None:
+        runtime = await build_runtime()
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(sig, stop.set)
+
+        task = asyncio.create_task(main(runtime), name=name)
+        waiter = asyncio.create_task(stop.wait(), name=f"{name}-stop")
+        try:
+            await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiter.cancel()
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            await runtime.aclose()
+            # Not "module": logging reserves that attribute name on a
+            # LogRecord and raises KeyError if an extra tries to take it.
+            log.info("shut down", extra={"service": name})
+
+    asyncio.run(_run())
