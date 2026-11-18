@@ -165,7 +165,7 @@ Settled in architecture-mode on 2026-11-17 and recorded in three ADRs.
 
 | Decision | Choice | ADR |
 | :---- | :---- | :---- |
-| Event backbone | Postgres-only and hand-rolled. Four tables (events, timers, outbox, runs), claiming by `SELECT ... FOR UPDATE SKIP LOCKED` with a lease, single-run constraint by `pg_try_advisory_lock`, 60 second asyncio scheduler tick. No queue library, no execution engine. | 0001 |
+| Event backbone | Postgres-only and hand-rolled. Four tables (events, timers, outbox, runs), claiming by `SELECT ... FOR UPDATE SKIP LOCKED` with a lease, single-run constraint by `pg_try_advisory_lock`, 60 second asyncio scheduler tick. No queue library, no execution engine. Amended on 2026-11-18 with a fifth, non-backbone table, `system_state`, for operational cursors that cannot be derived or held in memory. | 0001, amended |
 | Stack and parameters | Python 3.13 with uv, GitHub Actions plus pre-commit, Resend for alert email, PostHog US. All seven operational thresholds given concrete default values. | 0006 |
 | Deployment topology | Three Compose services: Caddy, Postgres, and one application container running the API, scheduler, worker, and sender as concurrent asyncio tasks. | 0002 |
 | Channel | Telegram Bot API. Both transports implemented behind one interface: polling for development, webhook for production, with the drain procedure as the webhook recovery path. | 0005 |
@@ -199,6 +199,8 @@ This is the single axis on which the Unipile design was stronger, and it is reco
 
 Defined in qa-mode on 2026-11-18. Test strategy confirmed with the user: a fake channel adapter plus recorded contract tests, in-process fault injection for crash cases, a compressed clock in CI plus a standing production assertion for timer accuracy, and a static import check for the ADR 0002 module boundary.
 
+**Fault injection, added 2026-11-18.** Two manual procedures need the process to die at an exact moment that cannot be hand-timed. `WISER_FAULT_INJECTION` provides two crash points: `crash_after_send`, between `sendMessage` returning and the result being recorded, and `crash_before_commit`, between the claim commit and the outcome commit. Both call `os._exit`, which skips every cleanup path, so they are a fair stand-in for SIGKILL rather than a graceful shutdown in disguise. The process logs a CRITICAL line at startup when armed, and the default is off.
+
 **Dependency note.** Every automated test below runs against the fake channel adapter, which is M18. It must support simulating a lost send response, because AC-10 cannot be tested otherwise: that case is specifically about a send whose outcome is unknown to us.
 
 ### 12.1 Acceptance Criteria
@@ -225,7 +227,7 @@ Each is individually testable and has a single observable pass condition.
 | AC-16 | Quiet hours hold rather than drop | A message queued at 02:00 is still queued at 07:59 and is delivered after the window opens |
 | AC-17 | The overnight release is paced | 5 messages held overnight are delivered at roughly one per 20 seconds, spanning about 80 seconds, not as a single burst |
 | AC-18 | A failing webhook is alerted | A rising `pending_update_count` or recent `last_error_date` raises an email alert and leaves all outbound messages queued, none failed |
-| AC-19 | Dead letters are surfaced | An outbound message is retried exactly 5 times following the 10s, 30s, 90s, 270s, 300s schedule, then moves to dead, appears on the health endpoint, and raises one email alert |
+| AC-19 | Dead letters are surfaced | An outbound message is attempted once and then retried exactly 5 times, waiting 10s, 30s, 90s, 270s and 300s between attempts, so six sends across roughly twelve minutes. It then moves to dead, appears on the health endpoint, and raises one email alert. Clarified 2026-11-18: the original wording left the attempt count ambiguous. ADR 0006 parameter 5 describes the schedule as spanning roughly twelve minutes, and 10 + 30 + 90 + 270 + 300 is 700 seconds only if every delay is used, which fixes the reading. |
 | AC-20 | State restores cleanly | A pg_dump restored into an empty environment resumes processing with no duplicate sends and no lost events |
 | AC-21 | Secrets stay out of the repository and the logs | A scan of tracked files, log output, and database rows finds no API key, bot token, or password |
 | AC-22 | The health endpoint tells the truth | Reported inbox depth, outbox depth, due timer count, and last run time match direct database queries |
@@ -248,7 +250,7 @@ Each is individually testable and has a single observable pass condition.
 2. Debounce window calculation with events arriving at the boundary
 3. Idempotency key derivation is deterministic for the same logical message and distinct across runs
 4. Nudge-free outbox state machine transitions, including every illegal transition being rejected
-5. Allowlist matching, including number format variations (with and without country code, spaces, plus prefix)
+5. Allowlist matching on the numeric Telegram user ID, including the configuration format variations a person can produce when typing the value into an environment file: surrounding whitespace, a stray plus prefix left over from the phone number era, comma and semicolon separators, and empty entries. A non-numeric entry must fail loudly rather than silently producing an empty allowlist. Rewritten 2026-11-18: the original text described WhatsApp phone number formats, which ADR 0005 removed.
 
 **Integration, fake adapter plus Postgres**
 
@@ -259,7 +261,7 @@ Each is individually testable and has a single observable pass condition.
 10. AC-7: start two workers, assert exactly one acquires the lock
 11. AC-8: inject a fault after claim and before completion, assert exactly-once completion
 12. AC-9: inject a fault, advance the clock past the lease, assert reclaim; assert no reclaim before expiry
-13. AC-10: inject a fault inside the sending window with the fake adapter configured to have already delivered, assert reconciliation produces no second send
+13. AC-10: inject a fault inside the sending window with the fake adapter configured to have already delivered, so the send landed but the outcome is unknown. Assert the row is left in `sending`, that nothing happens before the recovery threshold, that after it the row is re-sent, and that the fake adapter has now delivered twice. Assert exactly one `ambiguous_send_resent` emission. **This case deliberately asserts a duplicate**, per ADR 0005. Rewritten 2026-11-18: the original text asserted reconciliation produces no second send, which ADR 0005 made impossible when it established that a bot cannot read back its own sent messages.
 14. AC-11 and AC-24: fail the webhook, accumulate a backlog, run the drain, assert every update recovered exactly once and identical to polling-mode rows
 15. AC-16 and AC-17: queue messages during quiet hours, advance the clock, assert held then paced release
 16. AC-19: force repeated send failures, assert dead letter plus exactly one alert

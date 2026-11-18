@@ -61,30 +61,32 @@ All hard zeros. Any non-zero value is a release blocker, not a trend to watch.
 
 ## 5. Event Taxonomy
 
-Naming is snake_case `object_action`. Properties list what must be captured.
+**Eighteen events.** The table below is authoritative. ADR 0004's context section and earlier roadmap entries describe this as a seventeen event taxonomy, which was a miscount of this same table; corrected 2026-11-18.
+
+Naming is snake_case `object_action`. Properties list what must be captured. The implementation column was added on 2026-11-18 and names the module that emits each event, so a change to either side is visible as drift.
 
 **Privacy constraint, binding on every event below: no message content and no raw Telegram user ID is ever emitted.** There is one user, so identity carries no analytical value. Message bodies carry real content and stay in Postgres.
 
-| Event | Properties | Fires where |
-| :---- | :---- | :---- |
-| `event_received` | source (telegram, timer), kind (text, voice, timer), transport (polling, webhook), dedup_hit, latency_ms | Transport shim, after the event is committed and before the acknowledgement (2XX in webhook mode, offset advance in polling mode) |
-| `event_rejected` | reason (not_allowlisted, malformed, unsupported) | Webhook receiver, before persist |
-| `run_started` | run_id, batch_size, trigger (message, timer) | Worker, immediately after the advisory lock is acquired |
-| `run_completed` | run_id, duration_ms, events_processed, messages_queued, timers_set, model, tokens_in, tokens_out, cost_usd | Worker, on successful commit. The last four are null in Phase 1 |
-| `run_failed` | run_id, error_class, reclaimed | Worker exception path and the lease reclaim path |
-| `message_queued` | reason (reply, nudge, alert), held_for_quiet_hours | Outbox writer |
-| `message_sent` | attempts, latency_ms, queued_duration_ms | Sender, on success |
-| `message_failed` | attempts, error_class, dead_lettered | Sender, on failure |
-| `timer_scheduled` | kind, lead_time_s | Worker, when a follow-up timer is set |
-| `timer_fired` | kind, lateness_s, catch_up | Scheduler, on claim. **The primary source for timer accuracy** |
-| `quiet_hours_held` | window_end | Outbox quiet hours gate |
-| `quiet_hours_violated` | sent_at_local | Post-send assertion. Should never fire |
-| `duplicate_delivery_detected` | detected_by (constraint, manual) | Outbox unique constraint handler. **A bug signal, not the policy case.** Policy-driven resends after an ambiguous send are `ambiguous_send_resent` |
-| `ambiguous_send_resent` | outbox_id, seconds_in_sending | Recovery path, when a row stuck in `sending` is re-sent per the ADR 0005 policy. May or may not produce a user-visible duplicate; that is unknowable |
-| `webhook_drain_run` | pending_count_before, drained_count, trigger (manual, automatic) | Webhook drain procedure, per S5 |
-| `webhook_health_changed` | pending_update_count, last_error_message, healthy | Health check, on transition only. Replaces session health, which no longer exists: bot tokens do not expire and there is no QR link to drop |
-| `alert_raised` | alert_type, channel, delivered | Alert adapter |
-| `dead_letter_created` | object_type (event, message), attempts, error_class | Dead letter handler |
+| Event | Properties | Fires where | Implemented in |
+| :---- | :---- | :---- | :---- |
+| `event_received` | source (telegram, timer), kind (text, voice, timer), transport (polling, webhook), dedup_hit, latency_ms | Transport shim, after the event is committed and before the acknowledgement (2XX in webhook mode, offset advance in polling mode) | `ingest.Ingestor.report` |
+| `event_rejected` | reason (not_allowlisted, malformed, unsupported) | Webhook receiver, before persist | `ingest.Ingestor.report` |
+| `run_started` | run_id, batch_size, trigger (message, timer) | Worker, immediately after the advisory lock is acquired | `worker.service.Worker._run_locked` |
+| `run_completed` | run_id, duration_ms, events_processed, messages_queued, timers_set, model, tokens_in, tokens_out, cost_usd | Worker, on successful commit. The last four are null in Phase 1 | `worker.service.Worker._execute` |
+| `run_failed` | run_id, error_class, reclaimed | Worker exception path and the lease reclaim path | `worker.service.Worker._fail_run` and the reclaim path in `_run_locked` |
+| `message_queued` | reason (reply, nudge, alert), held_for_quiet_hours | Outbox writer | `worker.service.Worker._commit` |
+| `message_sent` | attempts, latency_ms, queued_duration_ms | Sender, on success | `sender.service.Sender._dispatch` |
+| `message_failed` | attempts, error_class, dead_lettered | Sender, on failure | `sender.service.Sender._handle_failure` |
+| `timer_scheduled` | kind, lead_time_s | Worker, when a follow-up timer is set | `worker.service.Worker._commit` |
+| `timer_fired` | kind, lateness_s, catch_up | Scheduler, on claim. **The primary source for timer accuracy** | `scheduler.service.Scheduler.fire_due_timers` |
+| `quiet_hours_held` | window_end | Outbox quiet hours gate | `worker.service.Worker._commit` and `sender.service.Sender._defer_due_messages` |
+| `quiet_hours_violated` | sent_at_local | Post-send assertion. Should never fire | `sender.service.Sender._assert_not_quiet` |
+| `duplicate_delivery_detected` | detected_by (constraint, manual) | Outbox unique constraint handler. **A bug signal, not the policy case.** Policy-driven resends after an ambiguous send are `ambiguous_send_resent` | `worker.service.Worker._commit` |
+| `ambiguous_send_resent` | outbox_id, seconds_in_sending | Recovery path, when a row stuck in `sending` is re-sent per the ADR 0005 policy. May or may not produce a user-visible duplicate; that is unknowable | `sender.service.Sender.recover_ambiguous` |
+| `webhook_drain_run` | pending_count_before, drained_count, trigger (manual, automatic) | Webhook drain procedure, per S5 | `transport.drain.WebhookDrain.run` |
+| `webhook_health_changed` | pending_update_count, last_error_message, healthy | Health check, on transition only. Replaces session health, which no longer exists: bot tokens do not expire and there is no QR link to drop | `scheduler.service.Scheduler.check_transport_health` |
+| `alert_raised` | alert_type, channel, delivered | Alert adapter | `alerts.service.Alerter.raise_alert` |
+| `dead_letter_created` | object_type (event, message), attempts, error_class | Dead letter handler | `worker.service.Worker._sweep_dead_letters` and `sender.service.Sender` |
 
 ## 6. Unit Economics
 
@@ -101,6 +103,30 @@ Phase 1 has **zero inference cost**. No model is called. The concrete action is 
 | PostHog Cloud | 0 USD | Free tier covers 1M events per month. At roughly 30 events a day this is effectively unlimited. Alert if usage ever approaches 10% of it, which would indicate an emission loop |
 | Telegram Bot API | 0 USD | Free with no quota relevant at this volume. The Unipile subscription in earlier versions of this plan is removed entirely by ADR 0005 |
 | Transactional email for alerts | Low, free tier likely sufficient | Alert volume should be near zero in normal operation |
+
+## 6a. Instrumentation Status, 2026-11-18
+
+All eighteen events are implemented as the `Event` enum in
+`backend/src/wiser/telemetry/base.py` and are emitted from the call sites
+named in section 5, through the ADR 0004 telemetry adapter.
+
+**This document stays `status: draft` regardless.** Instrumentation means
+events arriving somewhere they can be read, and no PostHog project exists
+yet, so no event has ever been received. Flipping the status now would record
+a capability that has not been demonstrated.
+
+What gates the flip, in order:
+
+1. Create a PostHog project in the **US** region, which ADR 0006 fixed and
+   which is irreversible once created.
+2. Set `WISER_POSTHOG_API_KEY`. Emission is disabled without it by design, so
+   the system runs end to end with no key at all.
+3. Confirm at least one event arrives in PostHog.
+4. metrics-mode then sets `status: instrumented`.
+
+Until then, ADR 0004 constraint 1 is what keeps this from mattering: every
+metric above is reconstructable in SQL against the events, timers, outbox and
+runs tables, so nothing is lost while the key is absent.
 
 ## 7. Review Checkpoint
 

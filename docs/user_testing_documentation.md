@@ -2,25 +2,28 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-18. Covers the event-backbone feature (Phase 1) only, on the Telegram Bot API per ADR 0005. Sections are added as each later phase ships.
+Last updated: 2026-11-18, after the Phase 1 implementation. Covers the event-backbone feature (Phase 1) only, on the Telegram Bot API per ADR 0005. Sections are added as each later phase ships.
 
 ## Before You Start
 
 You need:
 
 1. The bot's username, and a Telegram account that has sent it `/start` at least once. A bot cannot message you until you have opened the conversation.
-2. The bot token, for the API calls in tests 2 and 10.
+2. The bot token, for the API calls in test 10. It lives in `.env` as `WISER_TELEGRAM_BOT_TOKEN` and must never be pasted anywhere else.
 3. A second Telegram account that is **not** allowlisted, for the rejection test.
 4. Access to the inbox receiving Wiser's email alerts.
 5. Shell access to wherever Wiser is running. In polling mode this may be your own laptop; in webhook mode it is the VPS.
 6. The health URL. Locally this is `http://localhost:8000/health`; deployed it is `https://<your-domain>/health`.
 
-Commands assume you are in the directory holding `docker-compose.yml`. "Run on the host" means type it in that shell.
+Commands assume you are at the repository root, which is the directory holding `docker-compose.yml`. "Run on the host" means type it in that shell. This is a monorepo: the backend lives in `backend/`, so commands that are not run through Docker use `uv run --directory backend`, which runs them from inside that project.
 
-Two notes before you begin:
+Three notes before you begin:
 
 - **Never judge a test by the Telegram message alone.** Every test names a second place to look, because the failures that matter here are the silent ones.
 - **Tests 1 to 9 must be run twice: once in polling mode and once in webhook mode.** The two transports are the main new risk in this design, and running the suite once proves only half of it. Test 10 is webhook-only.
+- **Run the assisted harness first.** `docker compose exec app wiser verify-live` validates the bot token, then asks you to send one message and asserts the whole chain automatically: the event, the run, the delivered reply, a ten times replay that must change nothing, and a live timer. It covers tests 1 and 2 in polling mode and tells you exactly what it has not covered. It is a shortcut through the mechanical parts, not a replacement for the rest of this document.
+
+Added 2026-11-18: tests 6 and 7 use `WISER_FAULT_INJECTION`, which makes the process die at an exact point. Set it in `.env`, restart, run the test, then **unset it and restart again**. An armed process logs a CRITICAL line at startup, so if you see one you left it on.
 
 ## Switching Transport Mode
 
@@ -56,7 +59,7 @@ You will need this repeatedly. The two modes are mutually exclusive: Telegram re
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
 | 1 | Run `docker compose logs app \| grep update_id \| tail -1` and copy the most recent update payload | You have a JSON payload including an `update_id` |
-| 2 | In webhook mode, post that exact payload to the webhook endpoint 10 times with `curl`. In polling mode, insert it 10 times through the project's update-injection test command | Every response succeeds |
+| 2 | In webhook mode, post that exact payload to the webhook endpoint 10 times with `curl`. In polling mode, run `docker compose exec app wiser inject-update '<the payload>' --times 10` | Every response succeeds. The first prints `accepted`, the other nine print `duplicate` |
 | 3 | Run `docker compose exec db psql -U wiser -c "select count(*) from events where update_id = <the id>;"` | The count is exactly `1` |
 | 4 | Check Telegram | No new messages arrived from the replays |
 
@@ -102,10 +105,10 @@ You will need this repeatedly. The two modes are mutually exclusive: Telegram re
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | Schedule 50 test timers across the next 24 hours with the project's timer seeding command | `select count(*) from timers where status = 'pending';` returns 50 |
+| 1 | Run `docker compose exec app wiser seed-timers --count 50 --hours 24` | It prints `{"seeded": 50, "pending_timers": 50}` |
 | 2 | Leave it running for 24 hours. Do not restart | Normal operation |
-| 3 | Run `select max(extract(epoch from (fired_at - due_at))) from timers where status = 'fired';` | **Under 300** |
-| 4 | Run the same query with `count(*)` | Exactly 50. None still pending |
+| 3 | Run `docker compose exec app wiser timer-report` | `max_lateness_s` is **under 300**, `pending` is 0, `fired` is 50, and `passes` is true. It exits non-zero if not, so it can be scripted |
+| 4 | Cross-check in SQL: `select max(extract(epoch from (fired_at - due_at))), count(*) from timers where status = 'fired';` | Agrees with step 3 |
 
 **Fails if:** maximum lateness is 300 or more, OR any timer never fired, OR any fired twice.
 
@@ -117,14 +120,16 @@ You will need this repeatedly. The two modes are mutually exclusive: Telegram re
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | Send 3 messages in quick succession | They send normally |
-| 2 | Immediately run `docker compose kill -s SIGKILL app`, aiming to kill mid-run | The container stops without clean shutdown |
+| 1 | Set `WISER_FAULT_INJECTION=crash_before_commit` in `.env` and run `docker compose up -d app` | The container restarts. A CRITICAL log line says fault injection is armed |
+| 2 | Send 3 messages in quick succession | The app kills itself after claiming the batch and before committing the outcome. `docker compose kill -s SIGKILL app` also works, but hand timing a kill into a sub-second window usually misses, and a test that passes because the crash landed elsewhere proves nothing |
 | 3 | Run `select count(*) from pg_locks where locktype = 'advisory';` | The count is `0`. **This is the critical assertion.** Non-zero means the lock survived the crash and the system is deadlocked |
-| 4 | Run `docker compose up -d app` | The container starts |
-| 5 | Wait up to 2 minutes, check Telegram | Exactly one reply covering the batch. Not zero, not two |
+| 4 | Remove `WISER_FAULT_INJECTION` from `.env`, then run `docker compose up -d app` | The container starts with no CRITICAL line. Do this before the 5 minute lease has expired more than a few times: the container restarts itself still armed, each reclaim consumes an attempt, and after `WISER_EVENT_MAX_ATTEMPTS` reclaims the batch dead letters by design, which looks like a failure but is the C1 budget working |
+| 5 | Wait up to 6 minutes, check Telegram | **Exactly three replies, one per message.** Not two, not four, and none repeated. The lease is 5 minutes, so the batch is not recovered before then. Corrected 2026-11-18: this step previously said one reply covering the batch, which contradicted test 10 step 9 |
 | 6 | Run `select status, count(*) from events group by status;` | No event left claimed. All `done` |
 
-**Fails if:** an advisory lock remains, OR a duplicate reply arrives, OR no reply arrives, OR any event is stuck claimed.
+**Fails if:** an advisory lock remains, OR any reply is duplicated, OR any message goes unanswered, OR any event is stuck claimed.
+
+One reply per inbound message is the handler's rule, and test 10 step 9 depends on it. Batching applies to runs, not to replies: all three messages are handled in a single run, which is what step 6 of test 1 and AC-6 check.
 
 Repeat after any change to database connection handling or pooling. Pooling is the most likely way to break lock release without noticing.
 
@@ -138,11 +143,11 @@ The Bot API gives no way for a bot to read back its own sent messages, so a cras
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | Enable the test hook that kills the process inside the send window | Configured |
-| 2 | Trigger a reply by sending a message | The process dies mid-send |
-| 3 | Restart with `docker compose up -d app` | It starts |
-| 4 | Check Telegram | The message arrives. It may arrive **twice**, and that is the intended behaviour |
-| 5 | Run `select status from outbox order by id desc limit 1;` | Status is `sent`, not stuck in `sending` |
+| 1 | Set `WISER_FAULT_INJECTION=crash_after_send` in `.env` and run `docker compose up -d app` | The container restarts. A CRITICAL log line says fault injection is armed |
+| 2 | Trigger a reply by sending a message | The message is delivered to Telegram, and the process dies before recording that it was. This is the window nobody can observe from the outside |
+| 3 | Remove `WISER_FAULT_INJECTION` from `.env`, then run `docker compose up -d app`, **within 60 seconds of the crash** | It starts with no CRITICAL line. The container restarts itself automatically and comes back still armed, so if you take longer than the 60 second recovery threshold it will re-send and crash again, delivering one extra copy per cycle until you disarm it |
+| 4 | Wait up to 2 minutes, then check Telegram | The message arrives. With this fault point it will arrive **twice**, and that is the intended behaviour, not a failure |
+| 5 | Run `select status from outbox order by id desc limit 1;` | Status is `sent`, not stuck in `sending`. The recovery threshold is 60 seconds in `sending` |
 | 6 | Check the `ambiguous_send_resent` metric | It incremented by 1 |
 
 **Fails if:** the message never arrives at all, OR the row stays in `sending` indefinitely. A duplicate is the designed trade-off: a missed session gets escalated against the user by the nudge policy, which is worse than seeing a lesson twice.
@@ -172,7 +177,7 @@ The Bot API gives no way for a bot to read back its own sent messages, so a cras
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | Run `git grep -iE "(bot[_-]?token\|api[_-]?key\|password\|secret)[\"']?\s*[:=]" -- . ':!*.example'` | No real value exposed. Names and placeholders are fine |
+| 1 | Run `uv run --directory backend python scripts/secret_scan.py` | It prints `secret scan: clean` and exits 0. This is the same check pre-commit and CI run |
 | 2 | Run `docker compose logs app \| grep -iE "(token\|key\|password)"` | No real secret appears. Redacted markers are fine |
 | 3 | Read the last few rows of `runs` | No secret in any stored payload |
 | 4 | Run `git check-ignore -v .env` | Confirms it is ignored |
@@ -193,7 +198,7 @@ The Bot API gives no way for a bot to read back its own sent messages, so a cras
 | 4 | Wait 2 minutes, then run `getWebhookInfo` again | `pending_update_count` is now 5, and `last_error_message` is populated. **Nothing has been lost**: Telegram holds updates for 24 hours |
 | 5 | Check the alert inbox | An **email** alert has arrived about webhook delivery failure. It must not be a Telegram message, since Telegram is the failing path |
 | 6 | Run `docker compose up -d app` | The container starts |
-| 7 | Run the drain: `curl -s "https://api.telegram.org/bot<TOKEN>/deleteWebhook"` with **no** `drop_pending_updates`, switch to polling, and let it drain | The backlog is consumed |
+| 7 | Run the drain: `docker compose exec app wiser drain-webhook`. It performs the whole S5 sequence: getWebhookInfo, deleteWebhook with **no** `drop_pending_updates`, drain through getUpdates, then setWebhook | It prints `pending_before`, `drained`, `accepted` and `duplicates`. Here `drained` is 5 and `duplicates` is 0 |
 | 8 | Run `select count(*) from events where created_at > now() - interval '10 minutes';` | Exactly 5 new events. Not fewer, not more |
 | 9 | Check Telegram | Exactly 5 replies, one per message |
 | 10 | Re-register the webhook and confirm `pending_update_count` is 0 | Back to normal operation |

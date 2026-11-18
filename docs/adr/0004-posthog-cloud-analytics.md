@@ -13,7 +13,7 @@ Amends a recorded consequence of ADR 0001. Does not supersede it.
 
 ## Context
 
-metrics-mode on 2026-11-18 produced a tracking plan for event-backbone: a clean-day rate north star, four leading indicators, four hard-zero guardrails, and a seventeen event taxonomy. The remaining question was where those events are computed and read, which is what "instrumented" means in the definition of done.
+metrics-mode on 2026-11-18 produced a tracking plan for event-backbone: a clean-day rate north star, four leading indicators, four hard-zero guardrails, and an eighteen event taxonomy. (Corrected on 2026-11-18: this sentence originally said seventeen, which was a miscount of the tracking plan's own table. The table never changed.) The remaining question was where those events are computed and read, which is what "instrumented" means in the definition of done.
 
 ADR 0001 recorded as a positive consequence that "one datastore holds the entire system state, so the restore drill required by S3 is a single `pg_dump` restore rather than a multi-system recovery procedure." Any dedicated analytics tool with its own store weakens that claim, so the decision cannot be made inside a tracking plan without amending the ADR that stated it.
 
