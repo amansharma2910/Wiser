@@ -1,0 +1,19 @@
+# TLS termination for webhook mode and, from Phase 5, the dashboard.
+# Caddy obtains and renews certificates automatically.
+#
+# Polling mode does not need this service at all.
+
+{$WISER_DOMAIN} {
+	encode gzip
+
+	# Telegram posts updates here. The handler persists and returns; it never
+	# processes before responding, so this path stays fast under a backlog.
+	reverse_proxy app:8000 {
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
