@@ -1,0 +1,128 @@
+# ---------------------------------------------------------------------------
+# Secrets. Phase 1 introduces a Unipile API key, a Telegram bot token, and
+# Postgres credentials. ADR 0002 puts all of them in environment variables.
+# Nothing matching these patterns may ever be committed.
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials.json
+token.json
+service-account*.json
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.python-version
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+.cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+.hypothesis/
+.tox/
+.nox/
+
+# ---------------------------------------------------------------------------
+# Node and Next.js (Phase 5 dashboard, listed early so it is never a surprise)
+# ---------------------------------------------------------------------------
+node_modules/
+.next/
+out/
+.turbo/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---------------------------------------------------------------------------
+# Docker, Postgres and Caddy runtime state
+# ---------------------------------------------------------------------------
+docker-compose.override.yml
+compose.override.yaml
+pgdata/
+postgres-data/
+caddy_data/
+caddy_config/
+*.sql.gz
+*.dump
+backups/
+
+# ---------------------------------------------------------------------------
+# Logs and local runtime artifacts
+# ---------------------------------------------------------------------------
+*.log
+logs/
+*.pid
+*.sock
+tmp/
+.scratch/
+
+# ---------------------------------------------------------------------------
+# Editors and OS
+# ---------------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+
+# ---------------------------------------------------------------------------
+# Claude Code. settings.json is committed so the tpm-os plugin config travels
+# with the repository. Local overrides are not.
+# ---------------------------------------------------------------------------
+.claude/settings.local.json
+
+# NOTE: docs/ is deliberately tracked in full. PRD section 7.2 requires the
+# agent's markdown memory files to be under version control so changes to its
+# notes can be reviewed. Do not add a blanket ignore for markdown.
