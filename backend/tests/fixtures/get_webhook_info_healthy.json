@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "result": {
+    "url": "https://wiser.example/telegram/webhook",
+    "has_custom_certificate": false,
+    "pending_update_count": 0,
+    "max_connections": 10,
+    "ip_address": "149.154.167.220"
+  }
+}

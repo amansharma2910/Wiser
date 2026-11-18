@@ -1,0 +1,13 @@
+{
+  "update_id": 870123458,
+  "callback_query": {
+    "id": "4382bfdwdsb323b2d9",
+    "from": {
+      "id": 424242,
+      "is_bot": false,
+      "first_name": "Aman"
+    },
+    "chat_instance": "-2749382934092834",
+    "data": "approve_syllabus"
+  }
+}

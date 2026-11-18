@@ -1,0 +1,21 @@
+{
+  "update_id": 870123456,
+  "message": {
+    "message_id": 412,
+    "from": {
+      "id": 424242,
+      "is_bot": false,
+      "first_name": "Aman",
+      "username": "amansharma2910",
+      "language_code": "en"
+    },
+    "chat": {
+      "id": 424242,
+      "first_name": "Aman",
+      "username": "amansharma2910",
+      "type": "private"
+    },
+    "date": 1794974400,
+    "text": "teach me about postgres advisory locks"
+  }
+}

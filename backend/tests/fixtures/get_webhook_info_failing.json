@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "result": {
+    "url": "https://wiser.example/telegram/webhook",
+    "has_custom_certificate": false,
+    "pending_update_count": 17,
+    "last_error_date": 1794974580,
+    "last_error_message": "Connection timed out",
+    "max_connections": 10,
+    "ip_address": "149.154.167.220"
+  }
+}

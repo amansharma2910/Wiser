@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "result": {
+    "message_id": 414,
+    "from": {
+      "id": 7654321098,
+      "is_bot": true,
+      "first_name": "Wiser",
+      "username": "wiser_learning_bot"
+    },
+    "chat": {
+      "id": 424242,
+      "first_name": "Aman",
+      "username": "amansharma2910",
+      "type": "private"
+    },
+    "date": 1794974520,
+    "text": "Wiser received: teach me about postgres advisory locks"
+  }
+}
