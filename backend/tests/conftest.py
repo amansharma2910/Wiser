@@ -1,0 +1,179 @@
+"""Shared test fixtures.
+
+Integration tests need a real Postgres, because the guarantees under test are
+Postgres guarantees: SKIP LOCKED, advisory locks, partial unique indexes and
+transaction boundaries. Faking the database would test the fake.
+
+Point WISER_TEST_DSN at a throwaway database. Without it the integration
+tests skip rather than silently pass, because a skipped delivery guarantee
+test that reports success is worse than no test at all.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, time
+from pathlib import Path
+
+import pytest
+
+from wiser.alerts.base import MemoryAlertSender
+from wiser.alerts.service import Alerter
+from wiser.channels.fake import FakeChannelAdapter
+from wiser.channels.telegram import TelegramAdapter
+from wiser.clock import ManualClock
+from wiser.config import Settings, TransportMode
+from wiser.db import Database
+from wiser.ingest import Ingestor
+from wiser.telemetry.base import MemoryTelemetry
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from support.fake_bot_api import TOKEN, FakeBotAPI
+
+ALLOWLISTED_USER = 424242
+STRANGER_USER = 999999
+# A fixed instant so every assertion about time is reproducible. Midday UTC,
+# deliberately outside the default quiet window in any plausible timezone.
+T0 = datetime(2026, 11, 18, 12, 0, 0, tzinfo=UTC)
+
+
+def _dsn() -> str | None:
+    return os.environ.get("WISER_TEST_DSN")
+
+
+@pytest.fixture(scope="session")
+def migrated_database() -> str:
+    dsn = _dsn()
+    if not dsn:
+        pytest.skip("set WISER_TEST_DSN to run integration tests")
+    env = dict(os.environ, WISER_DATABASE_URL=dsn)
+    result = subprocess.run(
+        ["alembic", "upgrade", "head"],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.fail(f"alembic upgrade failed:\n{result.stdout}\n{result.stderr}")
+    return dsn
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        database_url=_dsn() or "postgresql://localhost/unused",
+        telegram_bot_token=TOKEN,
+        telegram_allowlist=[ALLOWLISTED_USER],
+        transport_mode=TransportMode.POLLING,
+        timezone="UTC",
+        # Disabled by default. The quiet hours tests enable it explicitly, so
+        # no other test has to reason about the window.
+        quiet_hours_start=time(0, 0),
+        quiet_hours_end=time(0, 0),
+        debounce_seconds=3,
+        claim_lease_seconds=300,
+        ambiguous_send_recovery_seconds=60,
+        outbox_max_retries=5,
+        outbox_backoff_jitter=False,
+        watchdog_threshold_seconds=180,
+        quiet_hours_release_rate_seconds=20,
+        scheduler_tick_seconds=60,
+        posthog_api_key="",
+        resend_api_key="",
+        alert_to_email="",
+    )
+
+
+@pytest.fixture
+def quiet_settings(settings: Settings) -> Settings:
+    """The documented default window, 22:00 to 08:00 local."""
+    return settings.model_copy(
+        update={"quiet_hours_start": time(22, 0), "quiet_hours_end": time(8, 0)}
+    )
+
+
+@pytest.fixture
+def clock() -> ManualClock:
+    return ManualClock(T0)
+
+
+@pytest.fixture
+def telemetry() -> MemoryTelemetry:
+    return MemoryTelemetry()
+
+
+@pytest.fixture
+def alert_sender() -> MemoryAlertSender:
+    return MemoryAlertSender()
+
+
+@pytest.fixture
+def adapter() -> FakeChannelAdapter:
+    return FakeChannelAdapter()
+
+
+@pytest.fixture
+def bot_api() -> FakeBotAPI:
+    return FakeBotAPI()
+
+
+@pytest.fixture
+async def telegram_adapter(bot_api: FakeBotAPI):
+    client = bot_api.client()
+    adapter = TelegramAdapter(bot_api.token, client=client)
+    yield adapter
+    await client.aclose()
+
+
+@pytest.fixture
+async def db(migrated_database: str):
+    database = Database(migrated_database, min_size=2, max_size=12)
+    await database.connect()
+    await database.execute("truncate events, timers, outbox, runs, system_state restart identity")
+    try:
+        yield database
+    finally:
+        await database.close()
+
+
+@pytest.fixture
+def alerter(alert_sender, telemetry, db, clock) -> Alerter:
+    return Alerter(alert_sender, telemetry=telemetry, db=db, clock=clock)
+
+
+@pytest.fixture
+def ingestor(db, settings, clock, telemetry) -> Ingestor:
+    return Ingestor(db, settings=settings, clock=clock, telemetry=telemetry)
+
+
+@pytest.fixture
+def normaliser(bot_api: FakeBotAPI) -> TelegramAdapter:
+    """A Telegram adapter used only for normalisation, never for network calls.
+
+    Using the production normaliser in integration tests is deliberate: the
+    fake adapter has its own, and testing against that would prove nothing
+    about what the real transports store.
+    """
+    return TelegramAdapter(bot_api.token, client=bot_api.client())
+
+
+@pytest.fixture
+def text_update(bot_api: FakeBotAPI):
+    def build(update_id: int, *, text: str = "hello", sender_id: int = ALLOWLISTED_USER):
+        return bot_api.text_update(update_id, sender_id=sender_id, text=text)
+
+    return build
+
+
+@pytest.fixture
+def voice_update(bot_api: FakeBotAPI):
+    def build(update_id: int, *, sender_id: int = ALLOWLISTED_USER, file_id: str = "voice-abc"):
+        return bot_api.voice_update(update_id, sender_id=sender_id, file_id=file_id)
+
+    return build
