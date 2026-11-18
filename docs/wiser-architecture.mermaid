@@ -1,0 +1,40 @@
+flowchart TB
+    U["User on Telegram"]
+    TG["Telegram Bot API"]
+    subgraph VPS["Single VPS, Docker Compose (polling mode needs no host)"]
+        API["FastAPI app process<br/>webhook receiver, dashboard API"]
+        POLL["Transport shim<br/>getUpdates polling or setWebhook"]
+        SCH["Scheduler (1 minute tick)"]
+        INB[("Event inbox")]
+        TMR[("Timers")]
+        WK["Agent worker (LangGraph)<br/>course planner, material researcher,<br/>material verifier, quiz engine and grader,<br/>nudge policy"]
+        MD["Memory files (markdown)"]
+        CD[("Course data and settings")]
+        OUT[("Outbox")]
+        SND["Outbox sender"]
+        DASH["Next.js dashboard<br/>progress and settings"]
+    end
+    EXT["External services<br/>OpenRouter (Claude as default model)<br/>Exa search (Octen as fallback)<br/>ElevenLabs speech to text<br/>mem0 (hosted)<br/>Google Calendar<br/>PostHog Cloud (analytics)"]
+    AUTH["Supabase email OTP auth"]
+    ALERT["Email alerts<br/>independent of Telegram"]
+
+    U -->|"text, voice messages"| TG
+    TG -->|"webhook (production)"| API
+    TG <-->|"getUpdates (development)"| POLL
+    API --> INB
+    POLL --> INB
+    SCH -->|"checks due"| TMR
+    TMR -->|"timer events"| INB
+    INB -->|"claim batch"| WK
+    WK -->|"set follow-ups"| TMR
+    WK <--> MD
+    WK <--> CD
+    WK --> EXT
+    WK -->|"queue messages"| OUT
+    OUT --> SND
+    SND -->|"lessons, quizzes, nudges"| TG
+    DASH <--> API
+    API <--> CD
+    DASH -->|"login"| AUTH
+    API -.->|"webhook health, dead letters"| ALERT
+    SCH -.->|"stalled tick"| ALERT
