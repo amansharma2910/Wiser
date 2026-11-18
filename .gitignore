@@ -1,6 +1,7 @@
 # ---------------------------------------------------------------------------
-# Secrets. Phase 1 introduces a Unipile API key, a Telegram bot token, and
-# Postgres credentials. ADR 0002 puts all of them in environment variables.
+# Secrets. Phase 1 introduces a Telegram bot token, a Resend API key, a
+# PostHog project key, and Postgres credentials. ADR 0002 puts all of them in
+# environment variables, and scripts/secret_scan.py checks that they stay there.
 # Nothing matching these patterns may ever be committed.
 # ---------------------------------------------------------------------------
 .env
@@ -16,8 +17,15 @@ token.json
 service-account*.json
 
 # ---------------------------------------------------------------------------
+# Monorepo note. The patterns below are unanchored, so they apply at every
+# depth: backend/.venv, dashboard/node_modules and so on are all covered
+# without repeating a rule per service.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
 # Python
 # ---------------------------------------------------------------------------
+.import_linter_cache/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -44,7 +52,9 @@ MANIFEST
 venv/
 ENV/
 env/
-.python-version
+# .python-version is deliberately tracked: uv reads it to pin the
+# interpreter, which is the whole reason ADR 0006 chose uv.
+!.python-version
 
 # Tooling caches
 .pytest_cache/
