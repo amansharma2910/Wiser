@@ -1,0 +1,46 @@
+# ADR 0006 chose two layers rather than one: these hooks catch formatting,
+# the ADR 0002 module boundary, and credentials before a commit exists, and
+# GitHub Actions runs the full suite on push. On a solo project there is no
+# reviewer to catch a skipped check.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.5
+    hooks:
+      - id: ruff-check
+        args: [--fix, --config, backend/pyproject.toml]
+        files: ^backend/
+      - id: ruff-format
+        args: [--config, backend/pyproject.toml]
+        files: ^backend/
+
+  - repo: local
+    hooks:
+      # AC-23. The architectural fitness function for ADR 0002's binding
+      # constraint. If this fails, the escape hatch back to separate
+      # containers has closed without anyone deciding to close it.
+      - id: import-linter
+        name: module boundaries (AC-23)
+        entry: uv run --directory backend lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]
+
+      # AC-21. A credential caught here is free. A credential caught after a
+      # push has to be rotated.
+      - id: secret-scan
+        name: secret scan (AC-21)
+        entry: uv run --directory backend python scripts/secret_scan.py
+        language: system
+        pass_filenames: false
+        always_run: true

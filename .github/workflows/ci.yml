@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        # Pinned to the version docker-compose.yml runs, so a delivery
+        # guarantee cannot pass in CI and fail in production.
+        image: postgres:16
+        env:
+          POSTGRES_USER: wiser
+          POSTGRES_PASSWORD: wiser
+          POSTGRES_DB: wiser_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wiser -d wiser_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      WISER_TEST_DSN: postgresql://wiser:wiser@127.0.0.1:5432/wiser_test
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The secret scan reads git history metadata through git ls-files,
+          # which needs a real working tree rather than a sparse one.
+          fetch-depth: 1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.9.5"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Lint
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Format check
+        working-directory: backend
+        run: uv run ruff format --check .
+
+      - name: Module boundaries (AC-23)
+        working-directory: backend
+        run: uv run lint-imports
+
+      - name: Secret scan (AC-21)
+        working-directory: backend
+        run: uv run python scripts/secret_scan.py
+
+      - name: Migrations apply cleanly
+        working-directory: backend
+        env:
+          WISER_DATABASE_URL: postgresql://wiser:wiser@127.0.0.1:5432/wiser_test
+        run: uv run alembic upgrade head
+
+      - name: Tests
+        working-directory: backend
+        run: uv run pytest -q
+
+      - name: Compose file is valid
+        run: |
+          cp .env.example .env
+          docker compose config > /dev/null
