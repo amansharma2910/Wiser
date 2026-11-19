@@ -1,0 +1,19 @@
+# Local development only. Copy to docker-compose.override.yml, which Docker
+# Compose then merges automatically. The copy is gitignored on purpose: a
+# tracked override would publish the app port on a VPS too, which is exactly
+# what M17 exists to prevent.
+#
+# The base compose file deliberately publishes no port for the app: M17 keeps
+# it reachable only from the Compose network, with Caddy as the single way in.
+# Running locally behind an ngrok tunnel, ngrok terminates TLS instead of
+# Caddy, so the app needs a port on the loopback interface for ngrok to reach.
+#
+# Bound to 127.0.0.1 rather than 0.0.0.0, so nothing on your network can
+# reach it. The tunnel is the only path in, exactly as Caddy is in production.
+services:
+  app:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+# Caddy is not needed locally, because ngrok already terminates TLS. Start
+# only what you need with: docker compose up -d db app

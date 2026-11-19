@@ -91,7 +91,11 @@ yarn-error.log*
 # ---------------------------------------------------------------------------
 # Docker, Postgres and Caddy runtime state
 # ---------------------------------------------------------------------------
+# The local override publishes the app port for an ngrok tunnel. Keeping it
+# untracked means a VPS checkout cannot accidentally expose it. The committed
+# template beside it is the thing to copy from.
 docker-compose.override.yml
+!docker-compose.override.yml.example
 compose.override.yaml
 pgdata/
 postgres-data/
