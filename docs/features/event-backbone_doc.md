@@ -22,7 +22,16 @@ follow-up. That is enough to exercise every path the later phases depend on.
 | Should (S1 to S5) | 5 | 5 |
 | Could (C1) | 1 | 1 |
 | Acceptance criteria (AC-1 to AC-24) | 24 | 23 verified. AC-20 by an executed restore drill. **AC-1 is not complete**: its automated half passes and `wiser verify-live` is ready to close the rest, but it needs a bot token that does not exist yet |
-| Automated test cases (1 to 25) | 25 | 25, realised as 167 tests |
+| Automated test cases (1 to 25) | 25 | 25, realised as 173 tests |
+
+## Post-Ship Additions
+
+Unplanned work applied after the phase shipped, recorded here because no
+implementation plan covers it.
+
+| Date | Change | Files |
+| :---- | :---- | :---- |
+| 2026-11-20 | `WISER_QUIET_HOURS_ENABLED`, a testing and debugging override that suppresses the quiet hours window | `config.py`, `runtime.py`, `run.py`, `api/app.py`, `.env.example` |
 
 ## Implementation Detail
 
@@ -64,6 +73,16 @@ The gate runs at queue time, where a held message is assigned a paced slot
 (`window_end + n * 20s`), and again at send time, because a retry backoff
 computed outside the window can land inside it. Computing the pacing at queue
 time rather than at send time means the spacing survives a restart.
+
+`WISER_QUIET_HOURS_ENABLED=false` suppresses the window for testing and
+debugging. It collapses `end` onto `start` inside `Settings.quiet_hours`,
+which is what `QuietHours` already reads as disabled, so both gates and the
+health endpoint inherit the answer and no call site branches on the flag. The
+default is true, an app started with it false logs a CRITICAL line at startup
+and reports `"quiet_hours": "disabled"` in the `wiser started` line, and
+`/health` carries `quiet_hours.enabled`. Because pacing is computed at queue
+time, the flag affects messages queued after it is set, not rows already
+parked. See the operational notes in docs/Wiser/DOCUMENTATION.md.
 
 ### The ambiguous send
 
@@ -197,7 +216,7 @@ LangGraph agent and changes nothing about the transaction boundaries.
 
 | Case | File | Tests |
 | :---- | :---- | :---- |
-| 1 to 5 | `backend/tests/unit/test_unit_cases.py` | 61 |
+| 1 to 5 | `backend/tests/unit/test_unit_cases.py` | 67 |
 | 6 to 9 | `backend/tests/integration/test_ingest_cases.py` | 9 |
 | 10 to 13 | `backend/tests/integration/test_worker_cases.py` | 11 |
 | 14 | `backend/tests/integration/test_transport_cases.py` | 11 |
@@ -208,7 +227,7 @@ LangGraph agent and changes nothing about the transaction boundaries.
 | 24 to 25 | `backend/tests/static/test_static_cases.py` | 11 |
 | AC-1, AC-3, AC-22 | `backend/tests/integration/test_end_to_end.py` | 13 |
 
-167 tests total.
+173 tests total.
 
 ## Deviations From the Plan
 

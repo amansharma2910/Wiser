@@ -331,6 +331,41 @@ docker compose stop app
 docker compose run --rm -e WISER_FAULT_INJECTION=crash_after_send app python -m wiser.run
 ```
 
+### Suppressing quiet hours for a test
+
+The default window is 22:00 to 08:00 local, which means the send path cannot
+be exercised by hand during the hours a developer is most likely to be
+testing. `WISER_QUIET_HOURS_ENABLED=false` suppresses the window without
+touching `WISER_QUIET_HOURS_START` or `WISER_QUIET_HOURS_END`, so the
+configured times stay readable and nobody has to remember to restore them.
+
+The mechanism reuses what `QuietHours` already means by disabled: a zero
+length window. `Settings.quiet_hours` collapses `end` onto `start` when the
+flag is false, so every consumer (worker, sender, health endpoint) inherits
+the answer through the same property and no call site branches on the flag.
+
+Like fault injection, this is a debug affordance nobody should discover by
+accident, so it announces itself three ways:
+
+- `build_runtime` logs a CRITICAL line at startup naming the window it is
+  suppressing.
+- The `wiser started` line reads `"quiet_hours": "disabled"` rather than a
+  window that is not being honoured.
+- `/health` reports `quiet_hours.enabled`, so the state is visible remotely
+  without shell access.
+
+```bash
+# Compose reads .env only when a container is created, so restart is not
+# enough. Recreate it.
+docker compose up -d app
+```
+
+**The flag does not release messages already parked.** Release time is
+computed at queue time rather than at send time, which is what makes the
+pacing survive a restart, so rows queued before the flag was set keep the
+`send_after` they were given. Send a fresh message to exercise the path, or
+move `send_after` back by hand for the existing rows.
+
 ### Telemetry and alerting
 
 Both are ports with null implementations, so the system runs end to end with

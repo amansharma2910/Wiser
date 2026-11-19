@@ -141,6 +141,7 @@ def create_app(
                 "threshold_s": scheduler.threshold_seconds,
             },
             "quiet_hours": {
+                "enabled": settings.quiet_hours_enabled,
                 "active": quiet_now,
                 "window_end": quiet_hours.window_end(now).isoformat() if quiet_now else None,
             },

@@ -1,7 +1,7 @@
 ---
 type: roadmap
 created: 2026-11-17
-updated: 2026-11-18
+updated: 2026-11-20
 ---
 
 # Roadmap
@@ -53,7 +53,7 @@ that flip. This section records what is actually built, so the gap between
 | Must M1 to M19 | 19 of 19 implemented |
 | Should S1 to S5 | 5 of 5 implemented |
 | Could C1 | Implemented |
-| Automated test cases 1 to 25 | All 25 realised as 167 passing tests |
+| Automated test cases 1 to 25 | All 25 realised as 173 passing tests |
 | Acceptance criteria AC-1 to AC-24 | 23 verified. AC-20 by an executed restore drill. AC-1 remains **open**: its automated half passes and `wiser verify-live` is ready to close the rest, but it needs a bot token |
 | AC-23 import contract, AC-21 secret scan | Green, in pre-commit and in CI |
 | S3 restore drill | Executed 2026-11-18 against a live stack, counts matched |
@@ -94,7 +94,21 @@ Both remain Not Started after Phase 1, and that is the correct reading rather th
 
 ## Unplanned Work
 
-None. Items with `unplanned: true` in their frontmatter appear here.
+Items with `unplanned: true` in their frontmatter appear here, as does work
+applied with no plan file at all.
+
+| Date | Item | Feature | Plan | State |
+| :---- | :---- | :---- | :---- | :---- |
+| 2026-11-20 | `WISER_QUIET_HOURS_ENABLED`, a testing and debugging override that suppresses the quiet hours window so the send path can be exercised inside it, between 22:00 and 08:00 local | event-backbone | none | Applied and verified. 173 tests pass |
+
+The quiet hours override has no plan file because it was a single
+configuration flag requested directly during a live debugging session. The
+advisory gate was raised once and skipped deliberately. Its risk, a debug
+switch that silently disables a user-facing guarantee in production, is
+mitigated in code rather than on paper: the default is true, a process
+started with it false logs a CRITICAL line at startup, the `wiser started`
+line reads `disabled` instead of a window it is not honouring, and `/health`
+reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
@@ -141,6 +155,15 @@ an account or on wall clock, not on code.
 | 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. | accepted | event-backbone |
 
 ## Changelog
+
+- 2026-11-20: `WISER_QUIET_HOURS_ENABLED` added, a testing and debugging
+  override that suppresses the quiet hours window without editing the window
+  times. It collapses `end` onto `start` inside `Settings.quiet_hours`, which
+  is what `QuietHours` already reads as disabled, so both gates and the health
+  endpoint inherit the answer and no call site branches on the flag. Guarded
+  by a CRITICAL startup line, a `disabled` marker in the startup log, and a
+  `quiet_hours.enabled` field on `/health`. Six unit tests added, 173 pass.
+  Unplanned: no plan file, recorded in Unplanned Work above.
 
 - 2026-11-18: repository restructured as a monorepo. `backend/` holds the Python application, `dashboard/` is reserved for the Phase 5 Next.js dashboard, `infra/` holds the Caddy configuration, and `docker-compose.yml` plus a single `.env` stay at the root. Mechanical, so no plan file and no `unplanned` flag. All checks re-run green after the move.
 

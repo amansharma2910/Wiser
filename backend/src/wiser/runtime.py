@@ -54,6 +54,18 @@ async def build_runtime(settings: Settings | None = None, *, connect: bool = Tru
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     warn_if_configured(settings.fault_injection)
+    if not settings.quiet_hours_enabled:
+        # Same reasoning as the fault injection warning above: a debug override
+        # nobody should discover by accident, least of all from a user who got
+        # a notification at 3am.
+        log.critical(
+            "QUIET HOURS ARE DISABLED. Outbound messages will send at any hour, "
+            "including inside the configured window. Set "
+            "WISER_QUIET_HOURS_ENABLED=true for normal operation.",
+            extra={
+                "suppressed_window": f"{settings.quiet_hours_start} to {settings.quiet_hours_end}"
+            },
+        )
     clock = build_clock()
     db = build_database(settings)
     if connect:

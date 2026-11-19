@@ -444,3 +444,69 @@ class TestFaultInjection:
             stripped = line.strip()
             if stripped.startswith("WISER_FAULT_INJECTION"):
                 raise AssertionError(f"fault injection is not commented out: {line}")
+
+
+class TestQuietHoursOverride:
+    """The testing and debugging switch that suppresses the window.
+
+    Same shape as TestFaultInjection above: a dangerous affordance, so the
+    tests are mostly about it being on by default, staying on, and being
+    visible when it is not.
+    """
+
+    def test_it_is_enabled_by_default(self):
+        assert Settings(_env_file=None).quiet_hours_enabled is True
+
+    def test_the_example_file_ships_it_enabled(self):
+        from pathlib import Path
+
+        example = Path(__file__).resolve().parents[3] / ".env.example"
+        for line in example.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("WISER_QUIET_HOURS_ENABLED"):
+                assert stripped.split("=", 1)[1].strip().lower() == "true", stripped
+                return
+        raise AssertionError("the example file must document the override")
+
+    def test_disabling_it_suppresses_a_configured_window(self, monkeypatch):
+        monkeypatch.setenv("WISER_QUIET_HOURS_ENABLED", "false")
+        settings = Settings(
+            _env_file=None,
+            timezone="Asia/Kolkata",
+            quiet_hours_start="22:00",
+            quiet_hours_end="08:00",
+        )
+        # 02:00 IST, squarely inside the window the operator configured.
+        inside = datetime(2026, 11, 20, 2, 0, tzinfo=IST)
+        assert settings.quiet_hours.enabled is False
+        assert settings.quiet_hours.is_quiet(inside) is False
+
+    def test_a_suppressed_window_sends_immediately_rather_than_holding(self, monkeypatch):
+        monkeypatch.setenv("WISER_QUIET_HOURS_ENABLED", "false")
+        settings = Settings(
+            _env_file=None,
+            timezone="Asia/Kolkata",
+            quiet_hours_start="22:00",
+            quiet_hours_end="08:00",
+        )
+        inside = datetime(2026, 11, 20, 2, 0, tzinfo=IST)
+        release = settings.quiet_hours.release_time(inside, held_index=0, release_rate_seconds=20)
+        assert release == inside.astimezone(UTC)
+
+    def test_the_configured_times_survive_so_the_warning_can_name_them(self, monkeypatch):
+        """Suppression must not look like an operator who never set a window."""
+        monkeypatch.setenv("WISER_QUIET_HOURS_ENABLED", "false")
+        settings = Settings(_env_file=None, quiet_hours_start="22:00", quiet_hours_end="08:00")
+        assert settings.quiet_hours_start == time(22, 0)
+        assert settings.quiet_hours_end == time(8, 0)
+
+    def test_leaving_it_enabled_holds_as_before(self, monkeypatch):
+        monkeypatch.setenv("WISER_QUIET_HOURS_ENABLED", "true")
+        settings = Settings(
+            _env_file=None,
+            timezone="Asia/Kolkata",
+            quiet_hours_start="22:00",
+            quiet_hours_end="08:00",
+        )
+        inside = datetime(2026, 11, 20, 2, 0, tzinfo=IST)
+        assert settings.quiet_hours.is_quiet(inside) is True

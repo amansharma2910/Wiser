@@ -112,7 +112,11 @@ async def amain() -> None:
         extra={
             "transport": str(settings.transport_mode),
             "timezone": settings.timezone,
-            "quiet_hours": f"{settings.quiet_hours_start} to {settings.quiet_hours_end}",
+            "quiet_hours": (
+                f"{settings.quiet_hours_start} to {settings.quiet_hours_end}"
+                if settings.quiet_hours_enabled
+                else "disabled"
+            ),
         },
     )
 

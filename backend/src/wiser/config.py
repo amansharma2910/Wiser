@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     quiet_hours_end: time = time(8, 0)
     # ADR 0006 parameter 7.
     quiet_hours_release_rate_seconds: int = 20
+    # Testing and debugging override. Setting this false collapses the window
+    # to zero length, which QuietHours already treats as off, so a developer
+    # can exercise the send path at 02:00 without editing the window times and
+    # forgetting to put them back. It must stay true in production, and the
+    # process logs a CRITICAL line at startup when it is not.
+    quiet_hours_enabled: bool = True
 
     # --------------------------------------------- ADR 0006 parameters 1-6
     debounce_seconds: int = 3
@@ -174,9 +180,13 @@ class Settings(BaseSettings):
 
     @property
     def quiet_hours(self) -> QuietHours:
+        # A zero length window is how QuietHours spells "disabled", so the
+        # override needs no branch at any call site: every consumer reads this
+        # property and inherits the answer.
+        end = self.quiet_hours_end if self.quiet_hours_enabled else self.quiet_hours_start
         return QuietHours(
             start=self.quiet_hours_start,
-            end=self.quiet_hours_end,
+            end=end,
             timezone=self.tz,
         )
 
