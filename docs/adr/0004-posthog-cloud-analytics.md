@@ -75,7 +75,9 @@ Four constraints make it safe, and they are binding rather than advisory:
 
 **Amendment to ADR 0001**
 
-ADR 0001's claim that one datastore holds the entire system state is no longer literally true. The amended claim: **Postgres holds the entire authoritative system state, and a `pg_dump` restore recovers everything needed to operate.** PostHog holds a derived copy of analytics events only. The S3 restore drill is unchanged, and AC-20 still passes against Postgres alone. What is lost in a total PostHog failure is historical dashboards, not the ability to run Wiser or to reconstruct any metric.
+ADR 0001's claim that one datastore holds the entire system state is no longer literally true. The amended claim: **Postgres holds the entire authoritative system state, and a `pg_dump` restore recovers everything needed to operate.** PostHog holds a derived copy of analytics events only. The S3 restore drill is unchanged, and AC-20 still passes against Postgres alone.
+
+**Corrected 2026-11-20.** The second half of that amended claim did not survive Phase 2. ADR 0010 adds markdown course files on their own volume, which are authoritative for the course narrative, so a `pg_dump` restore alone no longer recovers everything needed to operate. Nothing about this ADR's reasoning changes: PostHog still holds only a derived copy and still contributes nothing to recovery. What changed is that the recovery procedure now has two artifacts rather than one, and ADR 0001 carries the restated claim. What is lost in a total PostHog failure is historical dashboards, not the ability to run Wiser or to reconstruct any metric.
 
 **Positive**
 

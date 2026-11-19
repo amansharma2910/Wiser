@@ -67,3 +67,45 @@ Two supporting values, recorded for completeness: webhook health is polled via `
 - Every value in Part 2 is read from configuration, never hard-coded. The acceptance criteria assert the configured value, not a literal, so tests do not need rewriting when a value is tuned.
 - Parameter 6 is coupled to the 5 minute timer accuracy target. If that target moves, the watchdog threshold moves with it, and a comment in the configuration should say so.
 - Parameter 2 is revisited in Phase 3 when real model-call run durations exist.
+
+## Amendment, 2026-11-20: Phase 2 parameters
+
+Phase 2 introduces model and search calls inside the worker run, and ADRs 0007, 0008, 0009 and 0010 each defer their numbers here, so that every operational threshold in the system stays in one document. The format of Part 2 is continued: every value is configuration, never a literal, and the acceptance criteria assert the configured value.
+
+The stack selections in Part 1 are unchanged. Two new vendors are added, both hand-rolled on `httpx` with no SDK, per ADRs 0008 and 0009: **OpenRouter** as the model gateway and **Exa** as the search provider. The model slots are named in the ADR 0008 amendment of 2026-11-20: Claude Sonnet as the default covering planning, drafting and research judgement, with a Claude Haiku override for reply classification. The exact OpenRouter slugs are confirmed against its live model list at implementation rather than guessed here, because a wrong identifier is a configuration error that ADR 0008 requires to fail loudly within one run.
+
+### Part 3: Phase 2 parameters
+
+| # | Parameter | Value | Reasoning |
+| :---- | :---- | :---- | :---- |
+| 8 | Planner step budget | **120 seconds** | The ceiling on how long one run holds the advisory lock. Comfortably accommodates one model call plus retrieval, and leaves the 5 minute claim lease a wide margin. It is the number that makes ADR 0007's claim of responsiveness during planning testable rather than aspirational. |
+| 9 | Model call timeout | **60 seconds** | Half the step budget, so a hung provider cannot consume a whole step and a single retry still fits. |
+| 10 | Model retry schedule | **3 attempts, 2s / 8s / 20s**, full jitter | Deliberately shorter and shallower than the outbox schedule, because these retries happen inside a step budget rather than inside a background sender with twelve minutes to play with. Transient classes only: 429, 5xx, connection errors and timeouts. |
+| 11 | Schema re-ask budget | **1** | One re-ask carrying the validation error, then the call fails. A model that violates a strict schema twice is not going to succeed on a third attempt, and each attempt is paid for. |
+| 12 | Per-course spend ceiling | **2 USD** | Chosen by the user. Roughly an order of magnitude above the expected cost of planning one two-week course, so a breach indicates a loop rather than a large course. Enforced before dispatch; a breach pauses the course for explicit resume, per ADR 0008. |
+| 13 | Daily spend alert threshold | **5 USD** | Chosen by the user. A warning rather than a control, raised once per day by email through the ADR 0003 path. |
+| 14 | Worker event retry backoff | **Reuses parameter 5**: 10s / 30s / 90s / 270s / 300s, full jitter, against the existing 5 attempt budget | Phase 1's event retry path has no backoff at all: a failed run releases its events untouched and the 1 second poll reclaims them immediately, so five failures consume the attempt budget in about five seconds. Harmless with a pure handler, dangerous with a vendor call inside one. Reusing the outbox schedule rather than inventing a second one keeps the system to one retry shape. |
+| 15 | Planner step retry bound | **3** | After three failed attempts at the same step, the user is told planning failed rather than being left watching a silent loop. Independent of parameter 14, which protects the event; this protects the user's attention. |
+| 16 | Syllabus revision cap | **3** | Enough for genuine refinement, few enough that an unproductive loop ends and the user is asked to approve or start over. Each revision is a full redraft and is paid for. |
+| 17 | Draft expiry | **72 hours**, with one reminder at **24 hours** | A presented syllabus that is never answered closes rather than pending forever. Three days spans a weekend, which is the realistic gap for a personal tool. |
+| 18 | Research budget per course | **2 searches per topic, 20 searches, 40 retrievals and 10 escalated judgements per course** | Four separate caps because they fail differently: searches bound the vendor bill, retrievals bound time, and escalated judgements bound model spend. The per-topic allocation exists so that every topic gets material rather than the first few consuming the pool. |
+| 19 | Relevance bands, relative to the result set | Accept at or above **best score minus 0.10**, reject below **best score minus 0.30** or below an absolute floor of **0.30**, escalate between | Exa's score is query-dependent, so the bands are anchored to the best result in the same query rather than to a constant. The absolute floor exists because a query that returns nothing good still has a best result, and a relative rule alone would accept the best of a bad set. These four numbers are the least measured in this table and are calibrated against the first real pass, per ADR 0009. |
+| 20 | Research retry schedule | **3 retries at 60s / 300s / 900s** | Slower and longer than the model schedule, because a research failure pauses a step rather than a user-visible exchange, and a search outage is worth waiting out for fifteen minutes before presenting a thinner syllabus. |
+| 21 | Domain cap | **2 items per domain per course** | Stops a read list becoming one site's blog without being so tight that a genuinely good source of several readings is excluded. |
+| 22 | Extract size cap | **20,000 characters per item** | Large enough to generate quiz questions from, small enough that a course cannot grow without bound. Extracts are stored in Postgres per ADR 0009. |
+
+### Parameter 2 revisited, as that entry required
+
+Part 2's entry for the claim lease carries an obligation to revisit it in Phase 3 once real model-call durations exist. Those durations arrive in Phase 2 instead, so the revisit happens here. **The lease stays at 5 minutes.** Parameter 8 caps a run at 120 seconds, which leaves the existing value a margin of more than double, and parameter 2's own reasoning still holds: the lease is not safety-critical, because the advisory lock rather than the lease is what prevents concurrent runs. The obligation is discharged, not deferred again.
+
+### Two supporting changes recorded here for completeness
+
+**The secret scanner gains a named OpenRouter pattern.** Its existing named patterns cover Telegram, Resend, PostHog, AWS and PEM blocks; an OpenRouter key would otherwise be caught only by the weaker generic quoted-assignment rule. Exa keys have no distinctive prefix and continue to rely on the generic rule.
+
+**The telemetry scrub list gains `prompt`, `completion`, `query`, `syllabus` and `extract`.** The existing list strips message and identity fields. ADR 0008 forbids prompts and completions leaving the process, and a backstop that does not name them enforces nothing.
+
+### Consequences of this amendment
+
+Fifteen further numbers chosen from reasoning rather than measurement, on top of the seven in Part 2. The honest ranking of how exposed each is: parameter 19's four band values are the least grounded and are explicitly scheduled for calibration; parameters 12, 16, 17 and 18 shape user-visible behaviour and will want tuning once a real course runs; parameters 8, 9, 10 and 14 are structural and should hold.
+
+Parameter 14 is a change to Phase 1 behaviour rather than a new Phase 2 value. It fixes a defect that was latent rather than observed, and the acceptance criteria for it belong to Phase 2 because that is the phase that makes it reachable.

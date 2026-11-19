@@ -24,9 +24,9 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 ## Feature Checklist
 
 - [ ] event-backbone: Durable event inbox, timers, outbox, Telegram channel adapter with both transports, and deployment (plan: v4, status: approved)
-- [ ] model-gateway: OpenRouter client with per-task model configuration, Claude as default (plan: none, status: not_started)
-- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, and approval gate (plan: none, status: not_started)
-- [ ] material-researcher: Exa search adapter with fetch-and-relevance link verification before a link reaches the read list (plan: none, status: not_started)
+- [ ] model-gateway: OpenRouter client with per-task model configuration, Claude as default (plan: v1, status: approved)
+- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, and approval gate (plan: v1, status: approved)
+- [ ] material-researcher: Exa search adapter with fetch-and-relevance link verification before a link reaches the read list (plan: v1, status: approved)
 - [ ] session-engine: Lesson and reading delivery at each scheduled check-in (plan: none, status: not_started)
 - [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats with rubric grading and spaced repetition (plan: none, status: not_started)
 - [ ] memory-layer: Markdown course state files plus hosted mem0 for learner facts (plan: none, status: not_started)
@@ -90,7 +90,20 @@ the four steps that gate the flip.
 | Course completion: at least 70 percent of planned sessions completed by the approved end date | Not started | No course exists. The event-backbone tracking plan is infrastructure-scoped by design and does not measure this. First measurable at M3. Target lowered from the PRD proposal of 80 percent on 2026-11-17. |
 | Quiz score trend: positive week-one to final-week movement in the rolling average | Not started | No quizzes exist. First measurable at M3. Target softened from the PRD proposal of 15 points on 2026-11-17. |
 
-Both remain Not Started after Phase 1, and that is the correct reading rather than a gap. Infrastructure measurement for M1 is covered by docs/metrics/event-backbone_tracking_plan.md: a clean-day rate north star, four leading indicators, four hard-zero guardrails, and the event taxonomy. Its review is due at the first completed course or 30 days after ship, whichever is first.
+Both remain Not Started after Phase 1, and both remain Not Started after Phase 2 ships. That is the correct reading rather than a gap: completion and a quiz trend need a course that runs, which is M3.
+
+Measurement coverage by milestone:
+
+| Milestone | Tracking plan | North star | Status |
+| :---- | :---- | :---- | :---- |
+| M1 | docs/metrics/event-backbone_tracking_plan.md | Clean-day rate | draft, gated on a PostHog project |
+| M2 | docs/metrics/model-gateway_tracking_plan.md | Accounted-call rate, target 100% | draft, same gate |
+| M2 | docs/metrics/material-researcher_tracking_plan.md | Grounded-topic rate, target 90% | draft, same gate |
+| M2 | docs/metrics/course-planner_tracking_plan.md | Usable-course rate, a per-course verdict | draft, same gate |
+
+The M2 plans measure whether Phase 2 produces a course worth running and at what cost. They deliberately stop short of claiming any movement on the two objectives above. The grounded-topic target is 90 rather than 100 percent on purpose: a topic can legitimately have no good material, and a target of 100 would create pressure to loosen the verification bands that exist to prevent exactly that.
+
+All four reviews are gated the same way. The M1 review is due at the first completed course or 30 days after ship. The three M2 reviews are due at the third planned course or 30 days after ship, whichever is first.
 
 ## Unplanned Work
 
@@ -112,8 +125,10 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 1 has no outstanding engineering work. Everything below is blocked on
-an account or on wall clock, not on code.
+Phase 1 has no outstanding engineering work. Items 1 to 7 are blocked on an
+account or on wall clock, not on code. Item 8 is Phase 2 and can start in
+parallel: nothing in Phase 2 planning waits on Phase 1 shipping. Item 9 stays
+unscheduled.
 
 1. **Create the accounts.** A Telegram bot via BotFather, then send it
    `/start` once from the allowlisted account, because a bot cannot message a
@@ -138,8 +153,45 @@ an account or on wall clock, not on code.
    tracking plan to `instrumented`.
 7. **Run release-mode.** It flips the plan to `shipped`, sets the tracking
    plan `review_due`, writes the changelog entry, and triggers roadmap-mode.
-8. **Then interview-mode for Phase 2**, model-gateway and course-planner,
-   which is where the first model spend appears.
+8. **Implement Phase 2.** Planning is complete across all four modes and the
+   three plans are `approved` as of 2026-11-20. ADRs 0007 to 0010 accepted
+   with 0001, 0004, 0006 and 0008 amended, section 11 recording the chosen
+   approach in each plan, section 12 carrying 41 acceptance criteria with
+   their test cases, edge cases and five new manual procedures, and three
+   tracking plans with their taxonomies and review checkpoints. A
+   pre-implementation audit found and fixed four cross-document
+   contradictions, so the set now agrees with itself.
+
+   **Three release obligations carry into implementation.** The backup and
+   restore drill is re-run against both artifacts, which AC-20 now requires
+   explicitly. The relevance band values in ADR 0006 parameter 19 are
+   calibrated against a real result set in manual test 12, since they are the
+   least grounded numbers in the system. And the worker handler gains the unit
+   coverage it has never had, since this phase rewrites that seam.
+
+   **Two values are assumptions until real data replaces them.** The 1.00 USD
+   median cost target, whose first real reading is step 16 of manual test 11,
+   and the four relevance band numbers above.
+
+   Phase 2 is not blocked on Phase 1 shipping. Its only dependencies are an
+   OpenRouter key and an Exa key, both obtainable now.
+
+   **One item needs architecture-mode again, briefly.** qa-mode established
+   that spend must commit in its own transaction as soon as a call returns,
+   independently of whether the run commits, because the ceiling is enforced
+   from recorded spend and a repeating crash would otherwise spend without
+   ever tripping it. That is a deliberate exception to ADR 0007's rule that
+   domain writes reach Postgres through `RunOutcome`, and it is currently
+   recorded only in section 12 of the model-gateway plan. ADR 0008 needs a
+   short amendment.
+
+   **Three obligations are now release blocking for Phase 2.** The backup and
+   restore drill is re-run against both artifacts, because ADR 0010 makes the
+   Phase 1 single-artifact version insufficient. The relevance band values in
+   ADR 0006 parameter 19 are calibrated against a real result set in manual
+   test 12, since they are the least grounded numbers in the system. And the
+   worker handler gains the unit coverage it has never had, since this phase
+   rewrites that seam.
 9. Add WhatsApp as a second channel if and when the product proves out.
    Registered on the checklist, deliberately unscheduled.
 
@@ -147,14 +199,136 @@ an account or on wall clock, not on code.
 
 | ADR | Decision | Status | Feature |
 | :---- | :---- | :---- | :---- |
-| 0001 | Postgres-only event backbone, hand-rolled. No queue library, no execution engine. Amended 2026-11-18 with a fifth, non-backbone `system_state` table for operational cursors that cannot be derived or held in memory. | accepted, amended | event-backbone |
+| 0001 | Postgres-only event backbone, hand-rolled. No queue library, no execution engine. Amended 2026-11-18 with a fifth, non-backbone `system_state` table for operational cursors that cannot be derived or held in memory. Amended 2026-11-20: ADR 0010 adds a second backed-up artifact, so a complete restore is now the database dump plus the file archive from the same run. | accepted, amended | event-backbone |
 | 0002 | Single application process across three Compose services, with a binding module boundary so a later split stays a config change. | accepted | event-backbone |
 | 0003 | Out-of-band alerts. Originally a Telegram bot; amended 2026-11-18 to email, because ADR 0005 made Telegram the primary channel and destroyed the independence the alert path required. | accepted, amended | event-backbone |
-| 0004 | PostHog Cloud for product analytics. Amends ADR 0001's single-datastore consequence; Postgres stays authoritative. | accepted | event-backbone |
+| 0004 | PostHog Cloud for product analytics. Amends ADR 0001's single-datastore consequence; Postgres stays authoritative. Corrected 2026-11-20: its claim that a `pg_dump` restore recovers everything did not survive ADR 0010. | accepted, amended | event-backbone |
 | 0005 | Telegram Bot API as the primary channel, replacing WhatsApp through Unipile. Both transports implemented, with the webhook drain as the recovery path. | accepted | event-backbone |
-| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. | accepted | event-backbone |
+| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. Amended 2026-11-20 with Part 3, fifteen Phase 2 parameters plus OpenRouter and Exa as vendors. Its obligation to revisit the claim lease was discharged there, not deferred again: the lease stays at 5 minutes because the 120 second step budget caps a run well inside it. | accepted, amended | event-backbone, model-gateway, course-planner, material-researcher |
+| 0007 | Planner execution is a Postgres step machine, one bounded step per run, chained by self-enqueued continuation events rather than timers. LangGraph adopted with no checkpointer, so there is one commit authority. The handler seam becomes async and `RunOutcome` carries domain writes into the existing single transaction. | accepted | course-planner |
+| 0008 | OpenRouter gateway hand-rolled on httpx, default model plus per-task overrides, no fallback model. Provider-reported cost is authoritative. Fails closed in production and uses a fake in development. 2 USD per course ceiling that pauses for explicit resume. Amended 2026-11-20: spend commits in its own transaction, a deliberate exception to ADR 0007, because a ceiling enforced from spend recorded only on success cannot stop a crash loop. The same amendment names the model slots, Sonnet by default and Haiku for reply classification. | accepted, amended | model-gateway |
+| 0009 | Exa for research, with relevance bands relative to the result set rather than absolute, because the score is query-dependent. Verified content is stored in Postgres so it inherits the existing backup and restore drill. Failure retries on a timer, then proceeds and names the topics with no material. | accepted | material-researcher |
+| 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
 
 ## Changelog
+
+- 2026-11-20: pre-implementation audit, then the three Phase 2 plans approved.
+  The audit compared the documents against each other rather than against
+  memory and found four contradictions, all now fixed. The course-planner plan
+  contradicted itself: M9 still specified the follow-up timer that ADR 0007
+  rejected after measuring it at 34 seconds a step, so an implementer reading
+  the requirement rather than the chosen approach would have built the slow
+  version. AC-20 defined a clean restore as a `pg_dump` into an empty
+  environment, which ADR 0010 makes insufficient, so the criterion could pass
+  while the course files were gone. ADRs 0001 and 0004 both still asserted
+  that a `pg_dump` restore recovers everything, which ADR 0010 falsified and
+  told them to restate; both now carry the correction, and ADR 0001 holds the
+  restated claim. And the PRD said the markdown files are the source of truth
+  for course state, written before the split existed; section 9.2 now states
+  which store is authoritative for what, and the PRD moves to 1.6. ADR 0008
+  gained the amendment recording that spend commits in its own transaction, a
+  deliberate exception to ADR 0007 that had been living only in a QA section,
+  and the same amendment names the model slots: Claude Sonnet by default, with
+  a Claude Haiku override for reply classification, chosen both on cost and
+  because a per-task override that ships unused is an untested code path. The
+  exact OpenRouter slugs are confirmed at implementation rather than guessed
+  into an ADR.
+
+- 2026-11-20: metrics-mode complete for Phase 2, which closes the planning
+  arc. Three tracking plans written, one per feature rather than one per
+  phase, so the file convention and the Linear mapping both hold and each
+  document has a real subject. The north stars are deliberately different
+  shapes: accounted-call rate for the gateway, because the spend ceiling is
+  enforced from recorded spend and an unaccounted call is a hole in the
+  control rather than a reporting gap; grounded-topic rate at 90 percent for
+  the researcher, because PRD 5.2 makes stored content a Phase 3 dependency
+  and a 100 percent target would pressure the verification bands to loosen;
+  and usable-course rate for the planner, a six-condition binary verdict per
+  course that mirrors the Phase 1 clean-day pattern, chosen because at one
+  user any ratio with a denominator in the low tens swings by tens of points
+  on one bad case. Approval alone was rejected as a north star: a user who
+  approves a thin syllabus because revising is tedious would read as a
+  success. Twenty-six new events across the three taxonomies, none of which
+  may carry a concept, a query, a URL or any syllabus text. Scheduling
+  overhead per course is tracked specifically to hold ADR 0007 to account,
+  since the continuation event was chosen over the timer on a latency
+  argument that is otherwise untested in production. Both PRD business
+  objectives stay Not Started and the Phase 2 plans say so rather than
+  implying progress.
+
+- 2026-11-20: qa-mode complete for Phase 2. Section 12 appended to all three
+  plans: 13 acceptance criteria for model-gateway, 11 for material-researcher
+  and 17 for course-planner, with automated test cases, edge cases and
+  evaluation criteria for each. Unlike Phase 1, where every criterion was
+  release blocking, one is advisory: the draft reminder and expiry, on the
+  ground that the failure is visible and annoying rather than silent and
+  expensive. Five manual procedures added, tests 11 to 15, and two Phase 1
+  procedures rewritten. Test 8, the backup and restore drill, no longer
+  passes in its old form: ADR 0010 adds a second backed-up artifact, so the
+  previous version would have reported success while the course narrative was
+  silently lost. Test 9 gained checks for the OpenRouter key pattern and for
+  prompt text in logs and telemetry. Testing model-generated output is by
+  structure and invariants against fakes plus recorded real responses, the
+  Phase 1 pattern extended to two more vendors, so the suite still runs
+  offline with no keys and no spend. Two new deterministic crash points are
+  specified, `crash_mid_step` and `crash_after_markdown`, covering the windows
+  ADRs 0007 and 0010 created. qa-mode also surfaced one architectural
+  decision that belongs in an ADR rather than a QA section, recorded in Next
+  Up above: spend commits separately from the run, because a ceiling enforced
+  from spend that is only recorded on success cannot stop a crash loop.
+
+- 2026-11-20: architecture-mode complete for Phase 2. Four ADRs accepted,
+  0007 to 0010, ADR 0006 amended with fifteen Phase 2 parameters, and all
+  fourteen open questions across the three plans closed. Two repository
+  surveys found four things the plans had assumed wrongly, and each changed a
+  decision. A timer written by a run waits 0 to 64 seconds for the next
+  scheduler tick, about 34 on average, so chaining planner steps by timers
+  would have cost a six step plan three and a half minutes of pure waiting;
+  steps now chain by a self-enqueued inbox event at roughly 4 seconds. The
+  worker's event retry path has no backoff, so with a vendor call inside the
+  handler a thirty second provider outage would burn the whole 5 attempt
+  budget in about five seconds and dead-letter the user's message; the
+  handler now absorbs vendor failures and the retry path gains the outbox
+  backoff schedule. `RunOutcome` carried only messages and timers, so course
+  and planner rows had no route into the single transaction; it gains a third
+  list. And the app container declares no volumes at all, so markdown course
+  files would have vanished on every container recreate rather than merely
+  going unbacked-up. On the gating question, LangGraph is adopted but carries
+  no checkpointer: the Postgres step machine owns durability and the approval
+  wait. That retires a premise ADR 0001 stated twice, that the LangGraph
+  Postgres checkpointer would arrive in Phase 2 and deliver deferred actions,
+  which was part of its argument against Temporal. The step machine does that
+  job with one commit authority rather than two, and the checkpointer would
+  have added a psycopg pool to a process ADR 0002 restricted to asyncpg. No
+  scope change, so the three plans stay at v1 and their status stays `draft`:
+  interview-mode owns that flip. One judgement call is recorded rather than
+  hidden: adding backoff to the worker retry path is a change to Phase 1 code
+  that no plan requirement names, treated as a clarification serving the
+  plans' existing failure handling rather than as new scope. If that reads as
+  scope, course-planner goes to v2 and this line is the trigger.
+
+- 2026-11-20: interview-mode complete for Phase 2. Three plans written, one
+  per roadmap feature: model-gateway, course-planner and material-researcher,
+  all at v1 and `draft`. Twelve decisions were settled across three question
+  rounds. The load-bearing ones: material-researcher stays in Phase 2 rather
+  than deferring, because PRD section 5.2 requires quiz questions to come from
+  fetched content and deferring the researcher only moves that problem into
+  Phase 3; course state splits across both stores, Postgres for the structured
+  spine and markdown for detail and update context, with a normative table in
+  section 5 of the course-planner plan saying which facts live where; planning
+  runs as a step machine chained by immediate timers, one bounded step per
+  worker run, because a single long run would hold the advisory lock across
+  minutes of model and search work and make the three minute watchdog
+  meaningless; LangGraph is adopted now; link verification is Exa's own score
+  first with a model judgement only at the margin; and cost control is
+  measurement plus a daily email alert plus a hard per-course ceiling. Two
+  Phase 1 changes fall out of this and are recorded in the plans rather than
+  assumed: the worker handler seam becomes asynchronous and input-output
+  capable, and the Phase 1 daily backup covers Postgres only, so markdown
+  course files need backup coverage. The roadmap previously named only
+  model-gateway and course-planner for Phase 2 in Next Up, which disagreed
+  with PRD section 9.3 and milestone M2; that is resolved in favour of all
+  three.
 
 - 2026-11-20: `WISER_QUIET_HOURS_ENABLED` added, a testing and debugging
   override that suppresses the quiet hours window without editing the window
