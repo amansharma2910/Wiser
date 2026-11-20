@@ -93,6 +93,19 @@ class IntakeAnswer(BaseModel):
     understood: bool = Field(description="False if the reply did not answer the question")
 
 
+class IntakeMinutes(BaseModel):
+    """The daily time a learner can give, read out of whatever they wrote.
+
+    Unbounded on purpose. An out of range number is answered by asking again
+    in the planner's own words, not by a schema violation and a reask. Zero
+    rather than null for "not stated", so the schema has no nullable field
+    for a strict provider to object to.
+    """
+
+    minutes: int = Field(description="Daily time in whole minutes, 0 if not stated")
+    understood: bool = Field(description="False if the reply did not state a daily time")
+
+
 class SetupIntent(BaseModel):
     """Open question 4. Does this message mean "start a course"?
 

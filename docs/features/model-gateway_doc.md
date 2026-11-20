@@ -217,8 +217,11 @@ for the two escape routes the three-week warning offers. They were folded into
 requires narrowing to produce a concrete proposal rather than an invitation to
 try again.
 
-A slot was added in their place: `setup_classification`, which open question 4
-of the course planner plan requires but no slot existed for.
+Three slots were added that the plan did not name: `setup_classification`,
+which open question 4 of the course planner plan requires; `intake_extraction`,
+for reading concept, level and goal out of a long reply; and `intake_minutes`
+(2026-11-21, docs/fixes/fix_plan_minutes-natural-language.md), which reads
+every answer to the minutes question.
 
 ### 3. Pre-session spend has a scope of its own
 
@@ -251,7 +254,10 @@ re-attribute them is the one thing an append-only ledger must not do.
   `completion`, `query`, `syllabus` and `extract` as a backstop, and a static
   test asserts no log call site passes one.
 - **The fake synthesises from the schema when nothing is scripted**, which is
-  what lets a planner test exercise the whole flow in one line. When a test
+  what lets a planner test exercise most of the flow in one line. The
+  exception is intake: a synthesised boolean is `false`, so an unscripted
+  `intake_minutes` reading is not understood and intake never completes.
+  Script it with `script_minutes` in `tests/support/planning.py`. When a test
   cares what the model said, script it: a synthesised syllabus is full of
   placeholder strings and asserting against them proves nothing.
 

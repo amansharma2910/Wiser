@@ -276,6 +276,9 @@ class TaskSlot(StrEnum):
     # message is classified rather than guessed at.
     SETUP_CLASSIFICATION = "setup_classification"
     INTAKE_EXTRACTION = "intake_extraction"
+    # Its own slot rather than INTAKE_EXTRACTION's: the answer is a number,
+    # and every reply goes to the model, short ones included.
+    INTAKE_MINUTES = "intake_minutes"
 
 
 class CostSource(StrEnum):

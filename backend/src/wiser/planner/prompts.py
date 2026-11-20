@@ -66,6 +66,25 @@ understood to false if the reply does not answer the question at all, for
 example if it asks a question back.
 """
 
+INTAKE_MINUTES_SYSTEM = """\
+You read one reply to the question of how much time a learner can give each
+day, and return that time as a whole number of minutes.
+
+Convert whatever units the learner used. "1 hour" is 60, "1.5 hours" is 90,
+"an hour and a half" is 90, "half an hour" is 30, "1h30" is 90, "45 mins" is
+45, and a bare number such as "20" is minutes.
+
+A range resolves to its midpoint, rounded to the nearest minute with halves
+rounded up. "30-45 minutes" is 38, "1 to 2 hours" is 90.
+
+Only a daily figure counts. If the reply gives a weekly or monthly total and
+no daily figure, set understood to false and minutes to 0.
+
+Ignore anything else in the reply, such as which days the learner is free.
+If the reply states no amount of daily time, set understood to false and
+minutes to 0. Never guess a number the learner did not give.
+"""
+
 
 SETUP_SYSTEM = """\
 You decide whether one message is a request to start learning something.
@@ -159,3 +178,7 @@ def classify_prompt(*, reply: str, syllabus_summary: str) -> str:
 
 def intake_prompt(*, question: str, reply: str) -> str:
     return f"Question asked: {question}\nReply: {reply}\n\nExtract the answer."
+
+
+def intake_minutes_prompt(*, question: str, reply: str) -> str:
+    return f"Question asked: {question}\nReply: {reply}\n\nReturn the daily time in minutes."

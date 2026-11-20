@@ -197,6 +197,20 @@ def setup_intent_payload(*, wants: bool = True, concept: str = "", confidence: f
     return {"wants_course": wants, "concept": concept, "confidence": confidence}
 
 
+def script_minutes(model_client, minutes: int = 20, *, understood: bool = True) -> None:
+    """Queue the model's reading of one answer to the minutes question.
+
+    Every minutes answer goes to the model, so any walk through intake needs
+    one of these. Unscripted, the fake synthesises understood=False and the
+    question is asked again, which shows up as intake never completing.
+    """
+    from wiser.models import TaskSlot
+
+    model_client.script(
+        str(TaskSlot.INTAKE_MINUTES), {"minutes": minutes, "understood": understood}
+    )
+
+
 def script_a_plan(
     model_client,
     *,

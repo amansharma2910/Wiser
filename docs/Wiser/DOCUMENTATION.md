@@ -85,7 +85,7 @@ backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
 
-Seventy-one Python modules, 12,352 lines of source and 8,401 lines of tests. The three Phase 2 packages are shared layers, not modules: they sit
+Seventy-one Python modules, 12,436 lines of source and 8,596 lines of tests. The three Phase 2 packages are shared layers, not modules: they sit
 below `api`, `scheduler`, `worker` and `sender` in the dependency map and
 never import any of them.
 

@@ -23,7 +23,7 @@ output quality is a matter of judgement rather than correctness.
 | Should (S1 to S4) | 4 | 4 |
 | Could (C1, C2) | 2 | 0. A worked example in the syllabus and user-supplied links are both additive and neither was needed to close an acceptance criterion |
 | Acceptance criteria (CP-AC-1 to CP-AC-17) | 17 | 17 automated. The live end-to-end run in success criterion 11 needs three credentials that do not exist yet |
-| Automated test cases (1 to 24) | 24 | 24, realised as 162 tests across unit, integration and static |
+| Automated test cases (1 to 24) | 24 | 24, realised as 162 tests across unit, integration and static, plus 11 added by the minutes fix on 2026-11-21 |
 
 ## Implementation Detail
 
@@ -157,10 +157,10 @@ against code that anticipated it.
 | File | Holds |
 | :---- | :---- |
 | `backend/src/wiser/planner/service.py` | The step machine: routing, the steps, pause and resume, failure handling |
-| `backend/src/wiser/planner/state.py` | Pure arithmetic: intake order, commands, the length check, the revision cap, chunking |
+| `backend/src/wiser/planner/state.py` | Pure arithmetic: intake order, commands, the minutes bounds (`accept_minutes`), the length check, the revision cap, chunking |
 | `backend/src/wiser/planner/markdown.py` | `render_course_markdown`, pure |
 | `backend/src/wiser/planner/files.py` | The only filesystem code in the system. Atomic writes, startup check |
-| `backend/src/wiser/planner/schemas.py` | The four structured outputs, with the topic and subtopic bounds |
+| `backend/src/wiser/planner/schemas.py` | The six structured outputs (`CourseEstimate`, `SyllabusDraft`, `ReplyClassification`, `IntakeAnswer`, `IntakeMinutes`, `SetupIntent`), with the topic and subtopic bounds |
 | `backend/src/wiser/planner/prompts.py` | Every prompt, in one place, never logged |
 | `backend/src/wiser/planner/copy.py` | Everything the planner says to the user |
 | `backend/src/wiser/planner/graph.py` | The per-step LangGraph |
@@ -168,7 +168,9 @@ against code that anticipated it.
 
 Operator entry point: `wiser plan-course --concept X` drives a whole course
 through the real worker with no Telegram, answering its own questions, and
-prints every message and the resulting rows.
+prints every message and the resulting rows. Without an OpenRouter key it runs
+on the fake model and scripts the reading of its own minutes answer, because
+an unscripted reading comes back as not understood.
 
 ## Interfaces and Contracts
 
@@ -211,7 +213,7 @@ CP-AC-9 pass.
 
 | ID | Where |
 | :---- | :---- |
-| M1 | `_capture_intake`, `next_question`, state on `planner_sessions.intake` |
+| M1 | `_capture_intake`, `next_question`, `_extract_minutes`, `accept_minutes`, state on `planner_sessions.intake` |
 | M2 | The `courses` table and `courses_one_live_idx` |
 | M3 | The `topics` and `subtopics` tables |
 | M4 | `render_course_markdown`, `CourseFiles.write` |
@@ -277,11 +279,29 @@ per choice would be spent for nothing.
 would occasionally get the arithmetic wrong, and a wrong schedule is the kind
 of error a reader notices and loses confidence over.
 
-### 4. A short intake answer is taken at face value
+### 4. A short intake answer is taken at face value, except the minutes
 
 `_extract_field` only calls the model when a reply is longer than 80
 characters or contains a question mark. "beginner" needs no extraction, and
-the common case costs nothing.
+the common case costs nothing. This covers concept, level and goal.
+
+The minutes answer is the exception, since
+docs/fixes/fix_plan_minutes-natural-language.md (2026-11-21). "1 hour" is as
+short as "20" and means something else, so every minutes reply goes to the
+model through `_extract_minutes` on its own slot, `intake_minutes`, and comes
+back as `IntakeMinutes { minutes: int, understood: bool }`, with 0 meaning not
+stated. The model converts units and resolves a range to its midpoint
+("30-45 minutes" is 38); a weekly or monthly total with no daily figure is not
+understood. `accept_minutes` then applies the 5 to 240 bounds in code, so a
+misread never reaches a syllabus prompt. A failed call, an unclear reply or an
+out of range number stores nothing and asks again with `MINUTES_UNCLEAR`. The
+cost is one short model call per course setup.
+
+A manual Telegram conversation in development on the fake model stalls at the
+minutes question, because nothing scripts the reading. Tests script it with
+`script_minutes` in `tests/support/planning.py`, and `complete_intake` takes
+an `after_intake` hook so a fault armed for planning does not land on the
+minutes call.
 
 ### 5. A replayed `/setup` re-seeds rather than being captured
 

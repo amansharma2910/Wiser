@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Any
 
 from wiser.models import PlannerSession, PlannerStep
+from wiser.planner.state import MAX_MINUTES, MIN_MINUTES
 
 ALREADY_PLANNING = (
     "There is already a course being set up. Send /status to see where it has got to, "
@@ -34,7 +35,11 @@ PLANNING_STARTED = (
     "posted as it goes. You can send me anything else in the meantime."
 )
 
-MINUTES_UNCLEAR = "I need a number of minutes a day, somewhere between 5 and 240. For example: 20."
+MINUTES_UNCLEAR = (
+    f"I did not catch how much time you have each day. Tell me in minutes or hours, "
+    f"somewhere between {MIN_MINUTES} minutes and {MAX_MINUTES // 60} hours. "
+    "For example: 20 minutes, or 1 hour."
+)
 
 LENGTH_CHOICE_UNCLEAR = (
     "I did not catch which way you want to go. Reply with narrow, split or proceed."

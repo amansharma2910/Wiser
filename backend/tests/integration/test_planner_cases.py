@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from wiser.channels.fake import SimulatedProcessDeath
+from wiser.gateway.base import ModelAuthError
 from wiser.models import SessionStatus, TaskSlot
 from wiser.planner.files import CourseFileError
 from wiser.planner.service import PLANNER_TIMER_KIND
@@ -42,6 +43,7 @@ from support.planning import (
     run_durations,
     said,
     script_a_plan,
+    script_minutes,
     session_of,
 )
 
@@ -62,13 +64,32 @@ def worker(db, settings, clock, telemetry, alerter, planner) -> Worker:
     )
 
 
-async def complete_intake(worker, db, clock, settings, *, concept="Postgres advisory locks"):
-    """Walk the four intake questions and stop once planning has begun."""
+async def complete_intake(
+    worker,
+    db,
+    clock,
+    settings,
+    model_client,
+    *,
+    concept="Postgres advisory locks",
+    after_intake=None,
+):
+    """Walk the four intake questions and stop once planning has begun.
+
+    after_intake runs once the minutes answer has been read and before the
+    first planning step, so a fault armed there lands on planning and not on
+    the intake call that reads the minutes.
+    """
+    script_minutes(model_client)
     await inject(db, clock, f"/setup {concept}")
     for answer in ANSWERS:
         await drive(worker, db, clock, settings=settings, limit=4)
         await inject(db, clock, answer)
-    await drive(worker, db, clock, settings=settings, limit=4)
+    clock.advance(seconds=settings.debounce_seconds + 1)
+    await worker.run_once()
+    if after_intake is not None:
+        after_intake()
+    await drive(worker, db, clock, settings=settings, limit=3)
 
 
 async def plan_to_approval(worker, db, clock, settings, model_client, search_adapter, **kwargs):
@@ -80,7 +101,7 @@ async def plan_to_approval(worker, db, clock, settings, model_client, search_ada
             _hit("https://b.example.com/two", 0.93),
         ]
     )
-    await complete_intake(worker, db, clock, settings)
+    await complete_intake(worker, db, clock, settings, model_client)
     await drive(worker, db, clock, settings=settings)
 
 
@@ -214,9 +235,9 @@ class TestCase8IntakeSurvivesARestart:
         assert not any("Name the concept" in body for body in bodies)
 
     async def test_telemetry_records_fields_by_name_and_never_by_value(
-        self, db, settings, clock, telemetry, worker
+        self, db, settings, clock, telemetry, worker, model_client
     ):
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
 
         captured = telemetry.properties_for(Event.INTAKE_FIELD_CAPTURED)
         assert {properties["field"] for properties in captured} == {
@@ -227,6 +248,84 @@ class TestCase8IntakeSurvivesARestart:
         }
         for properties in captured:
             assert "Postgres" not in str(properties)
+
+
+class TestMinutesInTheLearnersOwnWords:
+    """fix_plan_minutes-natural-language. The daily time is read by the model
+    from whatever the learner wrote, and bounded in code."""
+
+    async def _reach_the_minutes_question(self, worker, db, clock, settings) -> int:
+        await inject(db, clock, "/setup Postgres advisory locks")
+        for answer in ANSWERS[:2]:
+            await drive(worker, db, clock, settings=settings, limit=4)
+            await inject(db, clock, answer)
+        await drive(worker, db, clock, settings=settings, limit=4)
+        return await last_outbox_id(db)
+
+    async def _answer(self, worker, db, clock, settings, reply: str) -> None:
+        await inject(db, clock, reply)
+        await drive(worker, db, clock, settings=settings, limit=4)
+
+    async def test_an_answer_in_hours_is_stored_as_minutes(
+        self, db, settings, clock, worker, model_client
+    ):
+        """The reported case: "1 hour a day. No days off" was refused."""
+        await self._reach_the_minutes_question(worker, db, clock, settings)
+        script_minutes(model_client, 60)
+        await self._answer(worker, db, clock, settings, "1 hour a day. No days off")
+
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake["minutes_per_day"] == 60
+        assert session.status is SessionStatus.PLANNING
+        prompt = model_client.calls_for(str(TaskSlot.INTAKE_MINUTES))[-1]["messages"]
+        assert "1 hour a day. No days off" in str(prompt)
+
+    async def test_a_short_answer_still_goes_to_the_model(
+        self, db, settings, clock, worker, model_client
+    ):
+        """No short-reply shortcut: "1 hour" is as short as "20"."""
+        await self._reach_the_minutes_question(worker, db, clock, settings)
+        script_minutes(model_client, 20)
+        await self._answer(worker, db, clock, settings, "20")
+
+        assert len(model_client.calls_for(str(TaskSlot.INTAKE_MINUTES))) == 1
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake["minutes_per_day"] == 20
+
+    @pytest.mark.parametrize(
+        ("minutes", "understood"),
+        [(0, False), (300, True), (3, True), (0, True)],
+    )
+    async def test_an_unclear_or_out_of_range_reading_asks_again(
+        self, db, settings, clock, worker, model_client, minutes, understood
+    ):
+        """The bounds hold even when the model reads a number it should not."""
+        mark = await self._reach_the_minutes_question(worker, db, clock, settings)
+        script_minutes(model_client, minutes, understood=understood)
+        await self._answer(worker, db, clock, settings, "about five hours a week")
+
+        session = await session_of(db)
+        assert session is not None
+        assert "minutes_per_day" not in session.intake
+        assert session.status is SessionStatus.INTAKE
+        assert await said(db, "minutes or hours", after=mark)
+
+    async def test_a_model_failure_asks_again_and_stores_nothing(
+        self, db, settings, clock, worker, model_client
+    ):
+        """Never raw text into a field five call sites read with int()."""
+        mark = await self._reach_the_minutes_question(worker, db, clock, settings)
+        model_client.fail_with = ModelAuthError
+        model_client.fail_forever = True
+        await self._answer(worker, db, clock, settings, "an hour")
+        model_client.fail_forever = False
+
+        session = await session_of(db)
+        assert session is not None
+        assert "minutes_per_day" not in session.intake
+        assert await said(db, "minutes or hours", after=mark)
 
 
 # --------------------------------------------------------------- case 9
@@ -242,7 +341,7 @@ class TestCase9TheThreeWeekWarning:
             str(TaskSlot.COURSE_ESTIMATE),
             estimate_payload(days=40, narrower="just the locking primitives"),
         )
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=4)
 
         bodies = await outbox_bodies(db)
@@ -264,7 +363,7 @@ class TestCase9TheThreeWeekWarning:
         model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=12))
         model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload())
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=4)
         await inject(db, clock, "narrow")
         await drive(worker, db, clock, settings=settings)
@@ -286,7 +385,7 @@ class TestCase9TheThreeWeekWarning:
         model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=12))
         model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload())
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=4)
         mark = await last_outbox_id(db)
         await inject(db, clock, "split")
@@ -308,7 +407,7 @@ class TestCase9TheThreeWeekWarning:
         model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=40))
         model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload())
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=4)
         await inject(db, clock, "proceed")
         await drive(worker, db, clock, settings=settings)
@@ -325,7 +424,7 @@ class TestCase9TheThreeWeekWarning:
         self, db, settings, clock, worker, model_client, search_adapter
     ):
         model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=40))
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=4)
         mark = await last_outbox_id(db)
         await inject(db, clock, "hmm not sure")
@@ -342,7 +441,7 @@ class TestCase9TheThreeWeekWarning:
         model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=21))
         model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload())
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings)
 
         assert (
@@ -385,7 +484,7 @@ class TestCase10TheReadListIsOnlyVerifiedMaterial:
         search_adapter.script_results([_hit("https://two.example.com/a", 0.95)])
         search_adapter.script_results([_hit("https://three.example.com/a", 0.95)])
         model_client.script(str(TaskSlot.QUERY_REFORMULATION), {"query": "try again"})
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings)
 
         assert await said(db, "No verified reading yet")
@@ -404,7 +503,7 @@ class TestCase10TheReadListIsOnlyVerifiedMaterial:
         search_adapter.set_default_results(
             [_hit("https://good.example.com/a", 0.95), _hit("https://bad.example.com/b", 0.20)]
         )
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings)
 
         bodies = " ".join(await outbox_bodies(db))
@@ -675,7 +774,7 @@ class TestCase14StepBudgetAndHandoff:
 
         model_client.complete = slow
         script_a_plan(model_client)
-        await complete_intake(worker, db, clock, impatient)
+        await complete_intake(worker, db, clock, impatient, model_client)
         await drive(worker, db, clock, settings=impatient, limit=3)
 
         failures = telemetry.properties_for(Event.PLANNER_STEP_FAILED)
@@ -724,6 +823,7 @@ class TestCase15ResponsiveWhilePlanning:
         # The intake is walked by hand here rather than through the helper,
         # because the helper drives until the inbox is empty and this case
         # needs the plan caught in the middle.
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ANSWERS:
             await drive(worker, db, clock, settings=settings, limit=3)
@@ -762,7 +862,7 @@ class TestCase15ResponsiveWhilePlanning:
         normal rather than something to engineer around."""
         script_a_plan(model_client)
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         mark = await last_outbox_id(db)
         # A user message lands while a continuation is already waiting.
         await inject(db, clock, "/status")
@@ -796,8 +896,6 @@ class TestCase17CrashMidStep:
         script_a_plan(model_client)
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
         armed = settings.model_copy(update={"fault_injection": "crash_mid_step"})
-        planner._settings = armed
-        planner._gateway._settings = armed
         worker = Worker(
             db,
             settings=armed,
@@ -811,12 +909,17 @@ class TestCase17CrashMidStep:
             raise SimulatedProcessDeath("killed between the call and the commit")
 
         monkeypatch.setattr(wiser.faults.os, "_exit", die)
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ANSWERS:
             await drive(worker, db, clock, settings=armed, limit=4)
             await inject(db, clock, answer)
         clock.advance(seconds=armed.debounce_seconds + 1)
         await worker.run_once()
+        # Armed once the minutes answer has been read, so the crash lands on
+        # the planning step rather than on the intake call.
+        planner._settings = armed
+        planner._gateway._settings = armed
         clock.advance(seconds=armed.debounce_seconds + 1)
         with pytest.raises(SimulatedProcessDeath):
             await worker.run_once()
@@ -994,7 +1097,7 @@ class TestCase19Abandoning:
     ):
         """Which is the point of the partial unique index covering only the
         open statuses."""
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await inject(db, clock, "/cancel")
         await drive(worker, db, clock, settings=settings)
 
@@ -1118,6 +1221,7 @@ class TestCase21QuietHoursGateTheSyllabus:
         )
         script_a_plan(model_client)
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ANSWERS:
             await drive(worker, db, clock, settings=quiet_settings, limit=4)
@@ -1218,14 +1322,24 @@ async def _fire_due_timers(db, clock) -> int:
     return fired
 
 
+def _then_fail_forever(model_client):
+    """Every model call fails from the first planning step on."""
+
+    def arm() -> None:
+        model_client.fail_forever = True
+
+    return arm
+
+
 class TestStepFailureAndRetry:
     """ADR 0007 decision 6 and ADR 0006 parameter 15."""
 
     async def test_a_vendor_failure_never_dead_letters_the_event(
         self, db, settings, clock, telemetry, worker, model_client, search_adapter
     ):
-        model_client.fail_forever = True
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(
+            worker, db, clock, settings, model_client, after_intake=_then_fail_forever(model_client)
+        )
         await drive(worker, db, clock, settings=settings, limit=6)
 
         assert await db.fetchval("select count(*) from events where status = 'dead'") == 0
@@ -1237,8 +1351,9 @@ class TestStepFailureAndRetry:
     async def test_a_failed_step_schedules_its_own_retry(
         self, db, settings, clock, worker, model_client, search_adapter
     ):
-        model_client.fail_forever = True
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(
+            worker, db, clock, settings, model_client, after_intake=_then_fail_forever(model_client)
+        )
         await drive(worker, db, clock, settings=settings, limit=4)
 
         timers = await db.fetch("select * from timers where status = 'pending'")
@@ -1249,7 +1364,7 @@ class TestStepFailureAndRetry:
     ):
         script_a_plan(model_client)
         search_adapter.fail_forever = True
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=6)
 
         scheduled = telemetry.properties_for(Event.RESEARCH_RETRY_SCHEDULED)
@@ -1260,8 +1375,9 @@ class TestStepFailureAndRetry:
         self, db, settings, clock, worker, model_client, search_adapter
     ):
         """Parameter 15 protects the user's attention rather than the event."""
-        model_client.fail_forever = True
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(
+            worker, db, clock, settings, model_client, after_intake=_then_fail_forever(model_client)
+        )
         for _ in range(settings.planner_step_max_attempts + 1):
             await drive(worker, db, clock, settings=settings, limit=3)
             clock.advance(seconds=max(settings.outbox_backoff_schedule) + 1)
@@ -1280,7 +1396,7 @@ class TestStaleContinuations:
     ):
         script_a_plan(model_client)
         search_adapter.set_default_results([_hit("https://a.example.com/a", 0.95)])
-        await complete_intake(worker, db, clock, settings)
+        await complete_intake(worker, db, clock, settings, model_client)
         await drive(worker, db, clock, settings=settings, limit=2)
 
         pending = await db.fetchrow(

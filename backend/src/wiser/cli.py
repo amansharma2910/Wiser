@@ -19,9 +19,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from wiser.factories import build_channel
+from wiser.gateway.fake import FakeModelClient
 from wiser.ingest import Ingestor
 from wiser.logging import configure_logging, get_logger
-from wiser.models import EventKind, NormalisedUpdate, ResearchUsage, Transport
+from wiser.models import EventKind, NormalisedUpdate, ResearchUsage, TaskSlot, Transport
 from wiser.repository import (
     count_pending_timers,
     health_counts,
@@ -424,6 +425,16 @@ async def cmd_plan_course(args: argparse.Namespace) -> int:
             answers.append(args.oversize_path)
         answers.append("/approve")
         sent = 0
+
+        # Without a key the model is the fake, and an unscripted reading of
+        # the minutes answer synthesises understood=False, so intake would
+        # ask the same question until the answers ran out. The harness knows
+        # the one answer it is about to give, so it scripts that reading.
+        client = getattr(runtime.gateway, "_client", None)
+        if isinstance(client, FakeModelClient):
+            client.script(
+                str(TaskSlot.INTAKE_MINUTES), {"minutes": args.minutes, "understood": True}
+            )
 
         async def inject(text: str) -> None:
             nonlocal update_id

@@ -41,6 +41,7 @@ from support.planning import (
     drive,
     inject,
     script_a_plan,
+    script_minutes,
     session_of,
 )
 
@@ -161,6 +162,7 @@ class TestCase6EveryCallIsAccounted:
             alerter=alerter,
             handler=Handler(planner).handle,
         )
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ("beginner", "ship a feature", "20"):
             await drive(worker, db, clock, settings=settings, limit=4)
@@ -233,8 +235,6 @@ class TestCase7SpendSurvivesAFailedRun:
 
         monkeypatch.setattr(wiser.faults.os, "_exit", die)
         crashing = settings.model_copy(update={"fault_injection": "crash_mid_step"})
-        planner._settings = crashing
-        planner._gateway._settings = crashing
         script_a_plan(model_client)
         worker = Worker(
             db,
@@ -245,17 +245,25 @@ class TestCase7SpendSurvivesAFailedRun:
             handler=Handler(planner).handle,
         )
 
+        script_minutes(model_client)
+
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ("beginner", "ship a feature", "20"):
             await drive(worker, db, clock, settings=crashing, limit=4)
             await inject(db, clock, answer)
         clock.advance(seconds=crashing.debounce_seconds + 1)
         await worker.run_once()
+        # Armed only now, once the minutes answer has been read, so the crash
+        # lands on the estimate call in the planning step rather than on the
+        # intake call.
+        planner._settings = crashing
+        planner._gateway._settings = crashing
         clock.advance(seconds=crashing.debounce_seconds + 1)
         with pytest.raises(SimulatedProcessDeath):
             await worker.run_once()
 
-        assert await db.fetchval("select count(*) from model_calls") == 1
+        # The minutes reading and the estimate that crashed.
+        assert await db.fetchval("select count(*) from model_calls") == 2
         assert await db.fetchval("select count(*) from runs where status = 'completed'") >= 1
         # The run that crashed is still marked running: its outcome never
         # committed, and the lease is what will recover its batch.
@@ -264,7 +272,7 @@ class TestCase7SpendSurvivesAFailedRun:
         # whole point: a repeating crash must still trip it.
         async with db.acquire() as conn:
             session = await session_of(db)
-            assert await scope_spend(conn, session.budget_scope) == Decimal("0.004")
+            assert await scope_spend(conn, session.budget_scope) == Decimal("0.008")
 
 
 # --------------------------------------------------------------- case 8
@@ -373,6 +381,7 @@ class TestCase9ABreachPausesAndResumes:
             alerter=alerter,
             handler=Handler(planner).handle,
         )
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ("beginner", "ship a feature", "20"):
             await drive(worker, db, clock, settings=settings, limit=4)
@@ -676,6 +685,7 @@ class TestPromptsStayInTheProcess:
             alerter=alerter,
             handler=Handler(planner).handle,
         )
+        script_minutes(model_client)
         await inject(db, clock, "/setup Postgres advisory locks")
         for answer in ("beginner", "ship a feature", "20"):
             await drive(worker, db, clock, settings=settings, limit=4)

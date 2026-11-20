@@ -1,7 +1,7 @@
 ---
 type: roadmap
 created: 2026-11-17
-updated: 2026-11-20
+updated: 2026-11-21
 ---
 
 # Roadmap
@@ -40,6 +40,13 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 - [ ] nudge-experiments: A/B testing of nudge cadences against the policy ID log (plan: none, status: not_started)
 - [ ] cost-tracking: Per-run token and cost accounting (plan: none, status: not_started)
 - [ ] whatsapp-channel: WhatsApp as an additional channel behind the existing adapter, deferred from v1 by ADR 0005 (plan: none, status: not_started)
+
+### Fixes
+
+One line per fix plan in docs/fixes/, in the same parseable shape, with `fix_plan` in place of `plan`. A fix ticks only at `verified`.
+
+- [ ] minutes-natural-language: Read the minutes-per-day intake answer in the learner's own words ("1 hour" is 60) instead of a bare number, related to course-planner (fix_plan: minutes-natural-language, severity: medium, status: applied)
+- [ ] restates-concept-wipes-intake: A reply starting "no, " at any intake step is read as a change of concept and clears intake, related to course-planner (fix_plan: none, status: not_started)
 
 ### Implementation state of event-backbone
 
@@ -102,7 +109,7 @@ what is actually built.
 | course-planner, Should S1 to S4 | 4 of 4 implemented |
 | course-planner, Could C1 and C2 | Not built. Both additive, neither needed to close a criterion |
 | Acceptance criteria MG-AC, MR-AC, CP-AC | 41 of 41 have automated coverage. The live halves of MG-AC-1 and MR-AC-11 need keys |
-| Automated test cases | All 61 realised. The suite is 526 passing tests, up from 173 |
+| Automated test cases | All 61 realised. The suite was 526 passing tests at Phase 2 completion, up from 173, and is 537 on 2026-11-21 after the minutes fix |
 | Import contracts | Five kept: AC-23, shared layers, M13, M3 and M1. The last two are new |
 | Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database |
 | The three release obligations | One done, two open. The handler unit coverage backfill is done, as 13 characterisation tests written against the synchronous handler and unchanged since. The restore drill against both artifacts and the band calibration both need a deployed stack or a key |
@@ -230,6 +237,15 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 
 9. Add WhatsApp as a second channel if and when the product proves out.
    Registered on the checklist, deliberately unscheduled.
+10. **Verify the minutes fix on the live bot.** Applied 2026-11-21 and green
+    against fakes. Answer the minutes question with "1 hour a day. No days
+    off", "half an hour", "30-45 minutes" and "5 hours a week", expecting 60,
+    30, 38 and a re-ask. It needs the OpenRouter key from item 8, and is the
+    only check that the provider accepts the new `intake_minutes` schema.
+    Passing flips the fix plan to `verified`.
+11. **Fix restates-concept-wipes-intake.** Found during the minutes analysis:
+    "No, about an hour" at the minutes question clears every intake answer.
+    Needs its own impact analysis before a fix plan.
 
 ## Architecture Decisions
 
@@ -247,6 +263,18 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
 
 ## Changelog
+
+- 2026-11-21: Fix minutes-natural-language applied, verification pending a
+  live-bot check. Intake refused "1 hour a day" because the minutes answer was
+  parsed by a regex that took the first digits it found and knew nothing of
+  units. Every minutes reply is now read by the model on a new slot,
+  `intake_minutes`, and bounded to 5 to 240 in code; a range resolves to its
+  midpoint. One extra model call per course setup. 537 tests pass.
+
+  This corrects the slot story in the 2026-11-20 entry below, which named
+  `setup_classification` as the only slot added beyond the plan. Three were
+  added: `setup_classification`, `intake_extraction` (concept, level and goal
+  out of a long reply, unrecorded until now) and `intake_minutes`.
 
 - 2026-11-20: Phase 2 implemented. Seventy-one Python modules against
   forty-nine, 525 passing tests against 173, and five import contracts where

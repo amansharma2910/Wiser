@@ -49,7 +49,6 @@ QUESTIONS: dict[IntakeField, str] = {
     IntakeField.MINUTES_PER_DAY: "How many minutes a day can you give it?",
 }
 
-MINUTES_PATTERN = re.compile(r"(\d{1,3})")
 DEFAULT_MINUTES = 20
 MIN_MINUTES = 5
 MAX_MINUTES = 240
@@ -93,12 +92,13 @@ def captured_fields(intake: dict) -> int:
     return sum(1 for field in INTAKE_ORDER if intake.get(str(field)))
 
 
-def parse_minutes(text: str) -> int | None:
-    """A number of minutes out of a reply that is probably a sentence."""
-    match = MINUTES_PATTERN.search(text)
-    if not match:
-        return None
-    minutes = int(match.group(1))
+def accept_minutes(minutes: int) -> int | None:
+    """The bounds on a daily time read by the model.
+
+    The model turns the learner's wording into a number. Whether that number
+    is a sensible daily commitment is decided here, so a misread cannot put
+    a ten hour day into a syllabus prompt.
+    """
     if minutes < MIN_MINUTES or minutes > MAX_MINUTES:
         return None
     return minutes

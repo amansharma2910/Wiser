@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from wiser.config import Settings
+from wiser.gateway.base import strict_schema
 from wiser.models import (
     INTAKE_ORDER,
     IntakeField,
@@ -21,9 +22,15 @@ from wiser.models import (
     PlannerStep,
     SessionStatus,
 )
+from wiser.planner import copy as say
+from wiser.planner import prompts
 from wiser.planner.markdown import course_slug, log_entry, render_course_markdown
+from wiser.planner.schemas import IntakeMinutes
 from wiser.planner.state import (
     CONFIDENCE_FLOOR,
+    MAX_MINUTES,
+    MIN_MINUTES,
+    accept_minutes,
     captured_fields,
     chunk_message,
     confidence_band,
@@ -34,7 +41,6 @@ from wiser.planner.state import (
     length_check,
     next_question,
     oversize_path_from,
-    parse_minutes,
     resolve_intent,
     restates_concept,
     revision_allowed,
@@ -129,18 +135,39 @@ class TestCase3IntakeCompleteness:
         assert captured_fields({str(f): "x" for f in INTAKE_ORDER}) == 4
 
     @pytest.mark.parametrize(
-        ("reply", "expected"),
-        [
-            ("20", 20),
-            ("about 30 minutes", 30),
-            ("I can do 45 a day", 45),
-            ("none", None),
-            ("3", None),
-            ("600", None),
-        ],
+        ("minutes", "expected"),
+        [(20, 20), (60, 60), (5, 5), (240, 240), (4, None), (241, None), (0, None)],
     )
-    def test_minutes_are_read_out_of_a_sentence_or_refused(self, reply, expected):
-        assert parse_minutes(reply) == expected
+    def test_the_daily_time_the_model_reads_is_bounded_here(self, minutes, expected):
+        """The model turns "1 hour" into 60. Whether 60 is a sensible day is
+        decided in code, so a misread never reaches a syllabus prompt."""
+        assert accept_minutes(minutes) == expected
+
+    def test_the_minutes_prompt_carries_the_conversion_and_range_rules(self):
+        """A range resolves to its midpoint, chosen 2026-11-21. Stated in the
+        prompt because the model is the only thing reading the wording."""
+        system = prompts.INTAKE_MINUTES_SYSTEM
+
+        assert '"1 hour" is 60' in system
+        assert "midpoint" in system
+        assert '"30-45 minutes" is 38' in system
+        assert "weekly or monthly total" in system
+
+    def test_asking_again_names_the_bounds_and_allows_hours(self):
+        assert str(MIN_MINUTES) in say.MINUTES_UNCLEAR
+        assert f"{MAX_MINUTES // 60} hours" in say.MINUTES_UNCLEAR
+        assert "1 hour" in say.MINUTES_UNCLEAR
+        assert "\u2014" not in say.MINUTES_UNCLEAR
+
+    def test_the_minutes_schema_is_strict_and_unbounded(self):
+        """Every property is required, and there are no bounds to violate, so
+        an out of range reading is asked about again instead of reasked."""
+        schema = strict_schema(IntakeMinutes)
+
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) == {"minutes", "understood"}
+        assert "maximum" not in str(schema)
+        assert schema["properties"]["minutes"]["type"] == "integer"
 
     @pytest.mark.parametrize(
         "reply",

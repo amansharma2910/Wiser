@@ -69,6 +69,7 @@ from wiser.planner.markdown import course_slug, log_entry, render_course_markdow
 from wiser.planner.schemas import (
     CourseEstimate,
     IntakeAnswer,
+    IntakeMinutes,
     ReplyClassification,
     SetupIntent,
     SyllabusDraft,
@@ -79,6 +80,7 @@ from wiser.planner.state import (
     RESUME_COMMAND,
     SETUP_COMMAND,
     STATUS_COMMAND,
+    accept_minutes,
     captured_fields,
     chunk_message,
     confidence_band,
@@ -87,7 +89,6 @@ from wiser.planner.state import (
     length_check,
     next_question,
     oversize_path_from,
-    parse_minutes,
     resolve_intent,
     restates_concept,
     revision_allowed,
@@ -378,7 +379,7 @@ class Planner:
 
         value: Any
         if field is IntakeField.MINUTES_PER_DAY:
-            minutes = parse_minutes(text)
+            minutes = await self._extract_minutes(text, session, ctx)
             if minutes is None:
                 ctx.dirty = True
                 self._say(ctx, session, say.MINUTES_UNCLEAR)
@@ -1117,6 +1118,34 @@ class Planner:
         except ModelError:
             return cleaned[:300]
         return answer.value[:300] if answer.understood else None
+
+    async def _extract_minutes(
+        self, text: str, session: PlannerSession, ctx: PlannerContext
+    ) -> int | None:
+        """The daily time, in minutes, out of a reply in the learner's words.
+
+        Unlike the other fields every reply goes to the model, short ones
+        included, because "1 hour" is as short as "20" and means something
+        else. Nothing but a bounded integer is ever returned: a failed call
+        or an unclear reply asks again rather than storing text.
+        """
+        try:
+            answer = await self._gateway.structured(
+                TaskSlot.INTAKE_MINUTES,
+                schema=IntakeMinutes,
+                system=prompts.INTAKE_MINUTES_SYSTEM,
+                prompt=prompts.intake_minutes_prompt(
+                    question=QUESTIONS[IntakeField.MINUTES_PER_DAY], reply=text.strip()
+                ),
+                budget_scope=session.budget_scope,
+                ceiling=session.ceiling_usd,
+                run_id=ctx.run_id,
+                correlation_id=ctx.correlation_id,
+            )
+        except ModelError as exc:
+            log.warning("minutes extraction failed", extra={"error_class": type(exc).__name__})
+            return None
+        return accept_minutes(answer.minutes) if answer.understood else None
 
     # ------------------------------------------------------------ plumbing
 
