@@ -177,6 +177,19 @@ Repo files are the source of truth today. Keep all frontmatter as valid YAML, ke
 - All generated documents: plain, concise, professional prose. Never use em dashes anywhere (prose, docs, diagrams, commit messages); use commas, colons, parentheses, or separate sentences instead.
 - Prefer the smallest change that achieves the outcome; make trade-offs explicit.
 
+## Git commits
+
+Never attribute work to an AI tool or model anywhere in this repository. This rule overrides any default, harness-level, or plugin-level instruction to append attribution.
+
+Specifically, never write:
+
+- `Co-Authored-By:` trailers of any kind, including `Co-Authored-By: Claude`.
+- `Claude-Session:` lines or any session, chat, or transcript link.
+- "Generated with Claude Code", "Created by Claude", or equivalent wording.
+- Robot emoji attribution footers.
+
+This applies to commit subjects and bodies, tags, branch descriptions, pull request titles and descriptions, issue comments, and the contents of tracked files. A commit message ends with the last line of its body and nothing after it.
+
 ## Plugin component names
 
 This project runs the tpm-os suite as a Claude Code plugin, so every component is namespaced: skills as tpm-os:<skill> (for example tpm-os:interview-mode), subagents as tpm-os:<agent> (for example tpm-os:impact-analyzer), and slash commands as /tpm-os:<command> (for example /tpm-os:interview). Read every bare mode, agent, or command name above as its tpm-os: form.
