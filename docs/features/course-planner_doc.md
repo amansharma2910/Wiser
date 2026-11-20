@@ -339,6 +339,13 @@ for tuning prompts.
 - **`copy.py` is the only place the agent speaks.** Keep message text out of
   `service.py`: the step logic is where the correctness lives and it should be
   readable as such.
+- **Every message is plain text.** The Telegram adapter sends no
+  `parse_mode`, so `**`, `---` or `-` bullets reach the learner literally.
+  Structure comes from blank lines, numbering and `•` bullets.
+  `DRAFT_SYSTEM` asks the model for plain text for the same reason, and
+  `TestPlannerMessagesArePlainText` guards the syllabus and the length
+  warning. The course file from `planner/markdown.py` is a file, not a
+  message, and stays Markdown.
 
 ## Defect Found After Implementation
 
@@ -359,6 +366,15 @@ places have to agree, and nothing else would have caught them drifting.
 **An existing deployment needs `docker volume rm wiser_course_files` once.**
 Docker never re-initialises a volume that already has content, so rebuilding
 the image alone does not fix a volume created before this change.
+
+**The syllabus arrived on Telegram as raw Markdown** (2026-11-21,
+docs/fixes/fix_plan_telegram-plan-markdown.md). `syllabus()` and `length_warning()`
+in `copy.py` wrote `**bold**`, `---` rules and `-` bullets, and the adapter
+has always sent plain text, so the learner saw the symbols. Both functions now
+write plain text, with a blank line where each rule was and `•` for
+subtopics. Bold was given up rather than turning on `parse_mode=HTML`, which
+would have touched every outbound message and turned an escaping slip into a
+dead-lettered message.
 
 ## Open Obligations
 

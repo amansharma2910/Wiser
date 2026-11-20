@@ -159,10 +159,10 @@ def length_warning(*, weeks: int, narrower: str, sequence: list[str]) -> str:
         "and Wiser is built for short courses of around two weeks. Longer than three "
         "weeks and the odds of finishing drop sharply.\n\n"
         "Three ways forward:\n\n"
-        f"**narrow**: do a tighter version instead, specifically {narrower}\n\n"
-        "**split**: break it into a sequence and do the first one now:\n"
+        f"narrow: do a tighter version instead, specifically {narrower}\n\n"
+        "split: break it into a sequence and do the first one now:\n"
         f"{listed}\n\n"
-        "**proceed**: plan the whole thing anyway, and I will note that you chose to\n\n"
+        "proceed: plan the whole thing anyway, and I will note that you chose to\n\n"
         "Reply with narrow, split or proceed."
     )
 
@@ -212,20 +212,19 @@ def syllabus(
     """
     weeks = -(-days // 7)
     header = [
-        f"**{concept}**",
+        concept,
         "",
         f"{weeks} week{'s' if weeks != 1 else ''}, {days} day{'s' if days != 1 else ''}, "
         f"about {minutes_per_day} minutes a day.",
         "",
         overview.strip(),
         "",
-        "---",
         "",
     ]
     body: list[str] = []
     for topic in topics:
         position = topic["position"]
-        body.append(f"**{position}. {topic['title']}**  (day {topic['scheduled_day']})")
+        body.append(f"{position}. {topic['title']} (day {topic['scheduled_day']})")
         if topic.get("summary"):
             body.append(topic["summary"].strip())
         note = notes.get(position)
@@ -233,7 +232,7 @@ def syllabus(
             body.append(f"Why here: {note.strip()}")
         subtopics = topic.get("subtopics") or []
         if subtopics:
-            body.append("\n".join(f"  - {sub['title']}" for sub in subtopics))
+            body.append("\n".join(f"• {sub['title']}" for sub in subtopics))
         items = reading.get(position, [])
         if items:
             body.append(
@@ -252,7 +251,6 @@ def syllabus(
             if 0 < index <= len(topics)
         )
         tail += [
-            "---",
             "",
             f"No verified reading yet for: {named}. A link only reaches your reading "
             "list after I have retrieved the page and checked it is about the topic, "
@@ -262,9 +260,8 @@ def syllabus(
     if closing.strip():
         tail += [closing.strip(), ""]
     tail += [
-        "---",
         "",
-        f"Syllabus version {version}. Send **/approve** to start, or **/revise** "
+        f"Syllabus version {version}. Send /approve to start, or /revise "
         "followed by what you would like changed. A plain reply works too.",
     ]
     return "\n".join([*header, *body, *tail])

@@ -46,6 +46,7 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 One line per fix plan in docs/fixes/, in the same parseable shape, with `fix_plan` in place of `plan`. A fix ticks only at `verified`.
 
 - [ ] minutes-natural-language: Read the minutes-per-day intake answer in the learner's own words ("1 hour" is 60) instead of a bare number, related to course-planner (fix_plan: minutes-natural-language, severity: medium, status: applied)
+- [ ] telegram-plan-markdown: Send the syllabus and length warning as plain text, since Telegram showed the raw Markdown symbols, related to course-planner (fix_plan: telegram-plan-markdown, severity: medium, status: applied)
 - [ ] restates-concept-wipes-intake: A reply starting "no, " at any intake step is read as a change of concept and clears intake, related to course-planner (fix_plan: none, status: not_started)
 
 ### Implementation state of event-backbone
@@ -112,7 +113,7 @@ built.
 | course-planner, Should S1 to S4 | 4 of 4 implemented |
 | course-planner, Could C1 and C2 | Not built. Both additive, neither needed to close a criterion |
 | Acceptance criteria MG-AC, MR-AC, CP-AC | 41 of 41 have automated coverage. The live halves of MG-AC-1 and MR-AC-11 need keys |
-| Automated test cases | All 61 realised. The suite was 526 passing tests at Phase 2 completion, up from 173, and is 537 on 2026-11-21 after the minutes fix |
+| Automated test cases | All 61 realised. The suite was 526 passing tests at Phase 2 completion, up from 173, 537 on 2026-11-21 after the minutes fix, and 541 after the Telegram Markdown fix |
 | Import contracts | Five kept: AC-23, shared layers, M13, M3 and M1. The last two are new |
 | Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database |
 | The three release obligations | One done, two open. The handler unit coverage backfill is done, as 13 characterisation tests written against the synchronous handler and unchanged since. The restore drill against both artifacts and the band calibration both need a deployed stack or a key |
@@ -258,6 +259,10 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
     so this now sits ahead of item 8's release. Next is architecture-mode,
     which owns open questions 1 and 3 (detection in short replies, and what
     `estimated_days` means once calendar and study days differ).
+13. **Verify the Telegram Markdown fix on the live bot.** Applied 2026-11-21
+    and green against fakes. Plan a course over Telegram and confirm the
+    syllabus shows no `**`, `---` or `-` bullets, with blank lines between
+    sections and `•` for subtopics. Passing flips the fix plan to `verified`.
 
 ## Architecture Decisions
 
@@ -275,6 +280,14 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
 
 ## Changelog
+
+- 2026-11-21: Fix telegram-plan-markdown applied, verification pending a
+  live-bot check. The syllabus and the length warning were written in
+  Markdown, and the Telegram adapter sends plain text, so learners saw
+  literal `**`, `---` and `-` bullets. Both messages are now plain text, and
+  the draft prompt asks the model for plain text. Bold was given up rather
+  than enabling an HTML parse mode across every outbound message. 541 tests
+  pass.
 
 - 2026-11-21: Course-planner scope change. Plan v2 adds active days per week
   and supersedes v1, which remains the description of what is built. Plan

@@ -527,3 +527,54 @@ class TestMessageChunking:
         from wiser.channels.telegram import MAX_MESSAGE_LENGTH
 
         assert Settings(_env_file=None).message_chunk_chars < MAX_MESSAGE_LENGTH
+
+
+class TestPlannerMessagesArePlainText:
+    """Telegram is sent plain text, so any Markdown in a planner message
+    reaches the learner as literal asterisks and dashes."""
+
+    def syllabus(self) -> str:
+        return say.syllabus(
+            concept="retrieval augmented generation",
+            days=10,
+            minutes_per_day=30,
+            overview="A short refresher.",
+            topics=[
+                {
+                    "position": 1,
+                    "title": "Why RAG exists",
+                    "scheduled_day": 1,
+                    "summary": "Frame the problem.",
+                    "subtopics": [{"title": "Limits of parametric memory"}],
+                },
+                {"position": 2, "title": "The pipeline", "scheduled_day": 2},
+            ],
+            notes={1: "Open the talk with the problem."},
+            reading={1: [{"title": "A paper", "url": "https://example.com/a"}]},
+            unsourced=[2],
+            closing="Good luck.",
+            version=1,
+        )
+
+    def test_the_syllabus_carries_no_markdown(self):
+        text = self.syllabus()
+
+        assert "**" not in text
+        assert "---" not in text.splitlines()
+        assert "  - " not in text
+
+    def test_the_syllabus_keeps_its_structure(self):
+        lines = self.syllabus().splitlines()
+
+        assert lines[0] == "retrieval augmented generation"
+        assert "1. Why RAG exists (day 1)" in lines
+        assert "• Limits of parametric memory" in lines
+
+    def test_the_length_warning_carries_no_markdown(self):
+        text = say.length_warning(weeks=6, narrower="a tighter course", sequence=["a", "b"])
+
+        assert "**" not in text
+        assert "narrow: do a tighter version" in text
+
+    def test_the_draft_prompt_asks_for_plain_text(self):
+        assert "plain text" in prompts.DRAFT_SYSTEM.lower()

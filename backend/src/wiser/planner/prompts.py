@@ -39,6 +39,9 @@ invent reading material or link to anything: the reading list is assembled
 separately from sources that have been retrieved and checked, and anything you
 invent would be a dead link in a learner's course.
 
+Write plain text. The syllabus is sent as a chat message that does not render
+Markdown, so never use asterisks, underscores, headings or other markup.
+
 Never use em dashes.
 """
 
