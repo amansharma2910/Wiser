@@ -43,6 +43,44 @@ class Event(StrEnum):
     ALERT_RAISED = "alert_raised"
     DEAD_LETTER_CREATED = "dead_letter_created"
 
+    # ----------------------------------------------------------- Phase 2
+    # The three Phase 2 tracking plans, transcribed. Phase 1's eighteen
+    # events are unchanged: run_completed already carried model, tokens and
+    # cost as properties, emitted as null by design, and they carry real
+    # values from this phase with no change to the event's shape.
+
+    # docs/metrics/model-gateway_tracking_plan.md, five events.
+    MODEL_CALL_COMPLETED = "model_call_completed"
+    MODEL_CALL_FAILED = "model_call_failed"
+    MODEL_SCHEMA_VIOLATION = "model_schema_violation"
+    SPEND_CEILING_REACHED = "spend_ceiling_reached"
+    SPEND_THRESHOLD_ALERTED = "spend_threshold_alerted"
+
+    # docs/metrics/material-researcher_tracking_plan.md, seven events.
+    SEARCH_ISSUED = "search_issued"
+    CANDIDATE_ACCEPTED = "candidate_accepted"
+    CANDIDATE_REJECTED = "candidate_rejected"
+    JUDGEMENT_ESCALATED = "judgement_escalated"
+    RESEARCH_BUDGET_EXHAUSTED = "research_budget_exhausted"
+    TOPIC_LEFT_UNSOURCED = "topic_left_unsourced"
+    RESEARCH_RETRY_SCHEDULED = "research_retry_scheduled"
+
+    # docs/metrics/course-planner_tracking_plan.md, fourteen events.
+    INTAKE_STARTED = "intake_started"
+    INTAKE_FIELD_CAPTURED = "intake_field_captured"
+    INTAKE_ABANDONED = "intake_abandoned"
+    LENGTH_ESTIMATE_PRODUCED = "length_estimate_produced"
+    LENGTH_WARNING_PATH_TAKEN = "length_warning_path_taken"
+    SYLLABUS_PRESENTED = "syllabus_presented"
+    REPLY_CLASSIFIED = "reply_classified"
+    SYLLABUS_REVISION_REQUESTED = "syllabus_revision_requested"
+    SYLLABUS_APPROVED = "syllabus_approved"
+    COURSE_CREATED = "course_created"
+    COURSE_PAUSED_FOR_BUDGET = "course_paused_for_budget"
+    COURSE_RESUMED = "course_resumed"
+    PLANNER_STEP_COMPLETED = "planner_step_completed"
+    PLANNER_STEP_FAILED = "planner_step_failed"
+
 
 # Constraint 4. Anything matching these names is stripped before emission,
 # as a backstop against a careless call site.
@@ -57,6 +95,16 @@ FORBIDDEN_PROPERTIES = frozenset(
         "telegram_user_id",
         "target",
         "email",
+        # Phase 2, named by the ADR 0006 amendment. ADR 0008 forbids a prompt
+        # or a completion leaving the process, and a backstop that does not
+        # name them enforces nothing. "query" covers the search terms,
+        # "syllabus" and "extract" cover the two largest pieces of generated
+        # and retrieved text.
+        "prompt",
+        "completion",
+        "query",
+        "syllabus",
+        "extract",
     }
 )
 

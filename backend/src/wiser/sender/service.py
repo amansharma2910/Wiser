@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 
 from wiser.alerts.base import AlertType
 from wiser.alerts.service import Alerter
+from wiser.backoff import backoff_delay
 from wiser.channels.base import ChannelAdapter, ChannelAuthError, ChannelError
 from wiser.clock import Clock
 from wiser.config import Settings
@@ -43,7 +44,6 @@ from wiser.repository import (
     reschedule_outbox,
     stuck_sending_rows,
 )
-from wiser.sender.backoff import backoff_delay
 from wiser.state_keys import CHANNEL_AUTH_FAILED_ALERTED
 from wiser.telemetry.base import Event, Telemetry
 

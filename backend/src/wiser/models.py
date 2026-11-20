@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -18,6 +19,11 @@ from typing import Any
 class EventSource(StrEnum):
     TELEGRAM = "telegram"
     TIMER = "timer"
+    # ADR 0007 decision 2. A run writes its own continuation into the inbox,
+    # so the next planner step starts on the worker's one second poll rather
+    # than waiting out a scheduler tick. This is the one place the inbox holds
+    # something that did not happen outside the system.
+    INTERNAL = "internal"
 
 
 class EventKind(StrEnum):
@@ -25,6 +31,7 @@ class EventKind(StrEnum):
     VOICE = "voice"
     UNSUPPORTED = "unsupported"
     TIMER = "timer"
+    CONTINUATION = "continuation"
 
 
 class EventStatus(StrEnum):
@@ -178,12 +185,51 @@ class TimerRequest:
     payload: dict[str, Any] = field(default_factory=dict)
 
 
+class DomainOp(StrEnum):
+    """The domain writes a run may ask for.
+
+    ADR 0007 decision 5. ``RunOutcome`` carried only messages and timers, so a
+    course row or a planner state row had no route into the single run
+    transaction. Handing the handler a connection was rejected, because a
+    write could then escape that boundary. Instead the handler describes what
+    it wants written and the worker applies it inside the transaction it
+    already owns.
+
+    The names are a closed set on purpose: ``apply_domain_write`` raises on
+    anything it does not recognise, so a typo fails the run rather than
+    silently dropping a write.
+    """
+
+    SAVE_SESSION = "save_session"
+    SAVE_SYLLABUS_VERSION = "save_syllabus_version"
+    SUPERSEDE_SYLLABUS_VERSIONS = "supersede_syllabus_versions"
+    SAVE_READ_LIST_ITEM = "save_read_list_item"
+    CREATE_COURSE = "create_course"
+    ENQUEUE_CONTINUATION = "enqueue_continuation"
+    CANCEL_TIMERS = "cancel_timers"
+
+
+@dataclass(frozen=True)
+class DomainWrite:
+    """One domain write, applied inside the run transaction.
+
+    Every op must be idempotent. M11 requires a step that executes twice to
+    produce one result, and with vendor I/O inside the handler a crash can now
+    land between an external effect and the commit.
+    """
+
+    op: DomainOp
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass
 class RunOutcome:
     """What a worker run produced. Committed as one transaction, per M8."""
 
     messages: list[OutboundMessage] = field(default_factory=list)
     timers: list[TimerRequest] = field(default_factory=list)
+    # The third list, added by ADR 0007 decision 5.
+    writes: list[DomainWrite] = field(default_factory=list)
 
 
 @dataclass
@@ -200,3 +246,363 @@ class RunRecord:
     timers_set: int = 0
     error_class: str | None = None
     correlation_id: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Phase 2. Model gateway, material researcher and course planner.
+#
+# These follow the Phase 1 rule above: neutral types live here and no vendor
+# type crosses an adapter boundary. An OpenRouter completion becomes a
+# ``ModelResponse`` inside wiser/gateway/openrouter.py, an Exa result becomes
+# a ``SearchHit`` inside wiser/research/exa.py, and nothing downstream knows
+# either vendor exists.
+# ---------------------------------------------------------------------------
+
+
+class TaskSlot(StrEnum):
+    """M2. The named tasks a model is configured for.
+
+    A slot with no override uses the configured default model, so adding a
+    task is a new member here plus an optional environment variable, never a
+    code change at the call site.
+    """
+
+    COURSE_ESTIMATE = "course_estimate"
+    SYLLABUS_DRAFT = "syllabus_draft"
+    RELEVANCE_JUDGEMENT = "relevance_judgement"
+    REPLY_CLASSIFICATION = "reply_classification"
+    QUERY_REFORMULATION = "query_reformulation"
+    # Open question 4: a documented command always works, and a non-command
+    # message is classified rather than guessed at.
+    SETUP_CLASSIFICATION = "setup_classification"
+    INTAKE_EXTRACTION = "intake_extraction"
+
+
+class CostSource(StrEnum):
+    """Which authority priced a call.
+
+    ADR 0008: the provider's own ``cost`` field wins, a local price table is
+    the fallback, and ``UNKNOWN`` is recorded when neither can price it.
+    Unknown is never written as zero, because zero is a free call and the two
+    must not share a representation.
+    """
+
+    PROVIDER = "provider"
+    TABLE = "table"
+    UNKNOWN = "unknown"
+
+
+class CallOutcome(StrEnum):
+    OK = "ok"
+    SCHEMA_VIOLATION = "schema_violation"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class ModelMessage:
+    role: str
+    content: str
+
+
+@dataclass(frozen=True)
+class ModelUsage:
+    """What a call consumed. ``cost_usd`` is None when it could not be priced."""
+
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: Decimal | None = None
+    cost_source: CostSource = CostSource.UNKNOWN
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    """One completion, stripped of everything provider specific."""
+
+    text: str
+    model: str
+    usage: ModelUsage = field(default_factory=ModelUsage)
+
+
+@dataclass(frozen=True)
+class ModelCallRecord:
+    """One row of the append-only spend ledger."""
+
+    budget_scope: str
+    task_slot: TaskSlot
+    model: str
+    outcome: CallOutcome
+    usage: ModelUsage = field(default_factory=ModelUsage)
+    latency_ms: int | None = None
+    attempts: int = 1
+    error_class: str | None = None
+    run_id: uuid.UUID | None = None
+    correlation_id: str | None = None
+
+
+# ------------------------------------------------------------- researcher
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """One search result, before anything has been verified about it."""
+
+    url: str
+    title: str | None = None
+    score: float | None = None
+    text: str | None = None
+    published_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PageContent:
+    """Retrieved page text. Empty text is a rejection, never an acceptance."""
+
+    url: str
+    text: str
+    title: str | None = None
+    published_at: datetime | None = None
+    paywalled: bool = False
+
+
+class Band(StrEnum):
+    """ADR 0009. Where a candidate falls relative to the best score in its own
+    result set, not against a global constant."""
+
+    ACCEPT = "accept"
+    ESCALATE = "escalate"
+    REJECT = "reject"
+
+
+class Decision(StrEnum):
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class Judge(StrEnum):
+    SCORE = "score"
+    MODEL = "model"
+
+
+class RejectReason(StrEnum):
+    """The taxonomy the ``candidate_rejected`` event records."""
+
+    NO_CONTENT = "no_content"
+    EMPTY_CONTENT = "empty_content"
+    BELOW_FLOOR = "below_floor"
+    BELOW_BAND = "below_band"
+    DUPLICATE = "duplicate"
+    DOMAIN_CAP = "domain_cap"
+    JUDGEMENT_FAILED = "judgement_failed"
+    JUDGEMENT_REJECTED = "judgement_rejected"
+
+
+class BudgetKind(StrEnum):
+    SEARCHES_TOPIC = "searches_topic"
+    SEARCHES_COURSE = "searches_course"
+    RETRIEVALS = "retrievals"
+    JUDGEMENTS = "judgements"
+
+
+@dataclass(frozen=True)
+class ReadListItem:
+    """A verified, or explicitly rejected, piece of reading.
+
+    M4 and ADR 0009: the extract travels with the decision, because Phase 3
+    writes quizzes from this text and Phase 4 grades it. A URL alone is not a
+    deliverable.
+    """
+
+    topic_index: int
+    url: str
+    url_canonical: str
+    domain: str
+    decision: Decision
+    reason: str
+    judge: Judge
+    title: str | None = None
+    extract: str | None = None
+    extract_truncated: bool = False
+    published_at: datetime | None = None
+    paywalled: bool = False
+    score: float | None = None
+    score_relative: float | None = None
+    retrieved_at: datetime | None = None
+
+
+@dataclass
+class ResearchUsage:
+    """The four budgets of ADR 0006 parameter 18, counted separately because
+    they fail differently."""
+
+    searches: int = 0
+    retrievals: int = 0
+    judgements: int = 0
+
+
+@dataclass
+class TopicResearch:
+    """The outcome of one topic's research pass."""
+
+    topic_index: int
+    items: list[ReadListItem] = field(default_factory=list)
+    unsourced_reason: str | None = None
+
+    @property
+    def accepted(self) -> list[ReadListItem]:
+        return [item for item in self.items if item.decision is Decision.ACCEPTED]
+
+
+# ---------------------------------------------------------------- planner
+
+
+class SessionStatus(StrEnum):
+    INTAKE = "intake"
+    PLANNING = "planning"
+    AWAITING_APPROVAL = "awaiting_approval"
+    PAUSED = "paused"
+    APPROVED = "approved"
+    ABANDONED = "abandoned"
+    EXPIRED = "expired"
+    FAILED = "failed"
+
+
+TERMINAL_SESSION_STATUSES = frozenset(
+    {
+        SessionStatus.APPROVED,
+        SessionStatus.ABANDONED,
+        SessionStatus.EXPIRED,
+        SessionStatus.FAILED,
+    }
+)
+
+
+class PlannerStep(StrEnum):
+    """One bounded unit of work per worker run, per ADR 0007 decision 1.
+
+    Two of these wait for a person rather than running: ``await_length_choice``
+    and ``await_approval`` end the run without enqueueing a continuation, and
+    the next user message moves them on.
+    """
+
+    COLLECT_INTAKE = "collect_intake"
+    ESTIMATE = "estimate"
+    AWAIT_LENGTH_CHOICE = "await_length_choice"
+    RESEARCH = "research"
+    DRAFT = "draft"
+    PRESENT = "present"
+    AWAIT_APPROVAL = "await_approval"
+    COMMIT_COURSE = "commit_course"
+    DONE = "done"
+
+
+class CourseStatus(StrEnum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    ABANDONED = "abandoned"
+
+
+class SyllabusStatus(StrEnum):
+    PRESENTED = "presented"
+    SUPERSEDED = "superseded"
+    APPROVED = "approved"
+    EXPIRED = "expired"
+
+
+class OversizePath(StrEnum):
+    NARROW = "narrow"
+    SPLIT = "split"
+    PROCEED = "proceed"
+
+
+class Intent(StrEnum):
+    """M7. What a reply to the syllabus meant.
+
+    ``UNCLEAR`` is a first class answer, not a failure: the planner asks a
+    clarifying question rather than guessing, because approval is the gate the
+    whole phase is built around.
+    """
+
+    APPROVE = "approve"
+    REVISE = "revise"
+    REJECT = "reject"
+    UNCLEAR = "unclear"
+
+
+class IntakeField(StrEnum):
+    CONCEPT = "concept"
+    LEVEL = "level"
+    GOAL = "goal"
+    MINUTES_PER_DAY = "minutes_per_day"
+
+
+# The order questions are asked in. ``next_question`` walks this, so a state
+# with fields collected out of order still asks for exactly what is missing.
+INTAKE_ORDER: tuple[IntakeField, ...] = (
+    IntakeField.CONCEPT,
+    IntakeField.LEVEL,
+    IntakeField.GOAL,
+    IntakeField.MINUTES_PER_DAY,
+)
+
+
+@dataclass
+class PlannerSession:
+    """The step machine's record. Authoritative for everything about a plan
+    in progress, per ADR 0007 decision 3."""
+
+    id: int
+    budget_scope: str
+    chat_id: int
+    status: SessionStatus
+    step: PlannerStep
+    step_attempts: int = 0
+    intake: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
+    revisions: int = 0
+    usage: ResearchUsage = field(default_factory=ResearchUsage)
+    ceiling_usd: Decimal | None = None
+    paused_at: datetime | None = None
+    paused_reason: str | None = None
+    last_error: str | None = None
+    course_id: int | None = None
+    correlation_id: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    @property
+    def target(self) -> str:
+        return str(self.chat_id)
+
+
+@dataclass(frozen=True)
+class Subtopic:
+    position: int
+    title: str
+
+
+@dataclass(frozen=True)
+class Topic:
+    position: int
+    title: str
+    scheduled_day: int
+    summary: str | None = None
+    subtopics: tuple[Subtopic, ...] = ()
+
+
+@dataclass(frozen=True)
+class CourseRecord:
+    id: int
+    budget_scope: str
+    concept: str
+    level: str
+    goal: str
+    minutes_per_day: int
+    start_date: date
+    estimated_end_date: date
+    estimated_days: int
+    status: CourseStatus
+    syllabus_version: int
+    over_three_weeks_ack: bool = False
+    oversize_path: OversizePath | None = None
+    markdown_path: str | None = None

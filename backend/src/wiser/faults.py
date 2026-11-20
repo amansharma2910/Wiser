@@ -34,6 +34,14 @@ class FaultPoint(StrEnum):
 
     CRASH_AFTER_SEND = "crash_after_send"
     CRASH_BEFORE_COMMIT = "crash_before_commit"
+    # Phase 2. crash_before_commit cannot prove what these two prove.
+    # crash_mid_step fires between a model call returning and the step
+    # committing, which is the window ADR 0008's separately committed spend
+    # row creates. crash_after_markdown fires between the course file being
+    # written and the commit, which is the window ADR 0010's write ordering
+    # creates.
+    CRASH_MID_STEP = "crash_mid_step"
+    CRASH_AFTER_MARKDOWN = "crash_after_markdown"
 
 
 def armed(configured: str, point: FaultPoint) -> bool:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 from datetime import time
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -18,6 +19,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from wiser.models import TaskSlot
 from wiser.quiet_hours import QuietHours
 
 # This is a monorepo: the backend package lives in backend/src/wiser, and the
@@ -125,6 +127,83 @@ class Settings(BaseSettings):
     # Values: crash_after_send, crash_before_commit.
     fault_injection: str = ""
 
+    # ------------------------------------------- ADR 0006 parameters 8-13
+    # The model gateway. Values are configuration because the acceptance
+    # criteria assert the configured value, and because ADR 0008 forbids a
+    # ceiling or a model identifier appearing as a literal.
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    # Confirmed against the live OpenRouter model list on 2026-11-20, as ADR
+    # 0008 requires. The ADR names the models; these are the identifiers.
+    model_default: str = "anthropic/claude-sonnet-5.5"
+    # Per task overrides, "slot=model" separated by commas. The default ships
+    # one real override, because a per-task override that ships unused is an
+    # untested code path.
+    model_overrides: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=lambda: {"reply_classification": "anthropic/claude-haiku-5.5"}
+    )
+    # Parameter 9. Half the step budget, so a hung provider cannot consume a
+    # whole step and a single retry still fits.
+    model_timeout_seconds: float = 60.0
+    # Parameter 10. Three attempts on transient classes only, full jitter.
+    model_max_attempts: int = 3
+    model_retry_schedule: Annotated[list[int], NoDecode] = Field(default_factory=lambda: [2, 8, 20])
+    model_retry_jitter: bool = True
+    # Parameter 11. One re-ask carrying the validation error, then the call fails.
+    model_schema_reask_budget: int = 1
+    model_max_output_tokens: int = 4000
+    # Parameters 12 and 13. Runaway protection rather than budgeting: planning
+    # one two-week course should cost well under a dollar, so a breach means
+    # something is looping.
+    course_spend_ceiling_usd: Decimal = Decimal("2.00")
+    daily_spend_alert_usd: Decimal = Decimal("5.00")
+
+    # ------------------------------------------ ADR 0006 parameters 18-22
+    # The material researcher.
+    exa_api_key: str = ""
+    exa_base_url: str = "https://api.exa.ai"
+    exa_timeout_seconds: float = 30.0
+    search_results_per_query: int = 8
+    # Parameter 18. Four caps, because they fail differently.
+    research_searches_per_topic: int = 2
+    research_searches_per_course: int = 20
+    research_retrievals_per_course: int = 40
+    research_judgements_per_course: int = 10
+    # Parameter 19. Relative to the best score in the same result set, with an
+    # absolute floor underneath, because Exa's score is query dependent. These
+    # four are the least measured values in the system and are calibrated
+    # against the first real pass, per ADR 0009.
+    relevance_accept_margin: float = 0.10
+    relevance_reject_margin: float = 0.30
+    relevance_floor: float = 0.30
+    # Parameter 20. Slower than the model schedule: a search outage is worth
+    # waiting out before presenting a thinner syllabus.
+    research_retry_schedule: Annotated[list[int], NoDecode] = Field(
+        default_factory=lambda: [60, 300, 900]
+    )
+    # Parameters 21 and 22.
+    domain_cap_per_course: int = 2
+    extract_max_chars: int = 20000
+
+    # ------------------------------------------ ADR 0006 parameters 8, 15-17
+    # The course planner.
+    planner_step_budget_seconds: int = 120
+    planner_step_max_attempts: int = 3
+    syllabus_revision_cap: int = 3
+    draft_expiry_hours: int = 72
+    draft_reminder_hours: int = 24
+    # PRD positioning: short topics, two weeks by default, warn above three.
+    course_default_days: int = 14
+    course_length_warning_days: int = 21
+    # ADR 0010. A named Docker volume in deployment, a temporary directory in
+    # tests. The process checks this is writable at startup, because a
+    # misconfigured volume must be found before a user is affected.
+    course_files_dir: Path = Path("/var/lib/wiser/courses")
+    # S1. Telegram rejects a body over 4096 characters and the adapter
+    # truncates at that length, so the planner chunks below it rather than
+    # letting a syllabus lose its tail silently.
+    message_chunk_chars: int = 3500
+
     # ---------------------------------------------------------- telemetry
     posthog_api_key: str = ""
     posthog_host: str = "https://us.i.posthog.com"
@@ -167,12 +246,47 @@ class Settings(BaseSettings):
             return _parse_time(value)
         return value  # type: ignore[return-value]
 
-    @field_validator("outbox_backoff_schedule", mode="before")
+    @field_validator(
+        "outbox_backoff_schedule",
+        "model_retry_schedule",
+        "research_retry_schedule",
+        mode="before",
+    )
     @classmethod
     def _parse_schedule(cls, value: object) -> list[int]:
         if isinstance(value, str):
             return [int(p.strip()) for p in value.split(",") if p.strip()]
         return value  # type: ignore[return-value]
+
+    @field_validator("model_overrides", mode="before")
+    @classmethod
+    def _parse_overrides(cls, value: object) -> dict[str, str]:
+        """M2. "slot=model,slot=model", tolerant of whitespace.
+
+        An unknown slot name is rejected here rather than silently ignored,
+        because a typo that falls back to the default is exactly the kind of
+        misconfiguration that is invisible until the bill arrives.
+        """
+        if value in (None, ""):
+            return {}
+        if isinstance(value, dict):
+            pairs = [(str(k), str(v)) for k, v in value.items()]
+        else:
+            pairs = []
+            for item in str(value).split(","):
+                if not item.strip():
+                    continue
+                if "=" not in item:
+                    raise ValueError(f"expected slot=model, got {item!r}")
+                slot, model = item.split("=", 1)
+                pairs.append((slot.strip(), model.strip()))
+        known = {slot.value for slot in TaskSlot}
+        overrides: dict[str, str] = {}
+        for slot, model in pairs:
+            if slot not in known:
+                raise ValueError(f"unknown task slot {slot!r}; known slots are {sorted(known)}")
+            overrides[slot] = model
+        return overrides
 
     @property
     def tz(self) -> ZoneInfo:
@@ -200,6 +314,20 @@ class Settings(BaseSettings):
         if self.database_url.startswith("postgresql+asyncpg://"):
             return self.database_url
         return self.database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    @property
+    def is_production(self) -> bool:
+        """ADR 0008 option D keys the fail-closed branch off this.
+
+        It is the only setting in the system that changes whether a missing
+        credential is tolerated, so it is read through one property rather
+        than compared as a string at each site.
+        """
+        return self.environment.strip().lower() in {"production", "prod"}
+
+    def model_for(self, slot: TaskSlot | str) -> str:
+        """M2. The configured model for a task slot, or the default."""
+        return self.model_overrides.get(str(slot), self.model_default)
 
     def is_allowlisted(self, telegram_user_id: int | None) -> bool:
         return telegram_user_id is not None and telegram_user_id in self.telegram_allowlist

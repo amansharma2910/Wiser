@@ -12,9 +12,9 @@ from __future__ import annotations
 import pytest
 
 from wiser.alerts.base import AlertType
+from wiser.backoff import backoff_delay
 from wiser.channels.base import ChannelAuthError, ChannelTransientError
 from wiser.models import Transport
-from wiser.sender.backoff import backoff_delay
 from wiser.telemetry.base import Event
 
 pytestmark = pytest.mark.integration
