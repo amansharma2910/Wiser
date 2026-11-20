@@ -102,7 +102,7 @@ what is actually built.
 | course-planner, Should S1 to S4 | 4 of 4 implemented |
 | course-planner, Could C1 and C2 | Not built. Both additive, neither needed to close a criterion |
 | Acceptance criteria MG-AC, MR-AC, CP-AC | 41 of 41 have automated coverage. The live halves of MG-AC-1 and MR-AC-11 need keys |
-| Automated test cases | All 61 realised. The suite is 525 passing tests, up from 173 |
+| Automated test cases | All 61 realised. The suite is 526 passing tests, up from 173 |
 | Import contracts | Five kept: AC-23, shared layers, M13, M3 and M1. The last two are new |
 | Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database |
 | The three release obligations | One done, two open. The handler unit coverage backfill is done, as 13 characterisation tests written against the synchronous handler and unchanged since. The restore drill against both artifacts and the band calibration both need a deployed stack or a key |
@@ -309,6 +309,18 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
   in the same pass: they imported the conftest as a module, which resolves
   under `python -m pytest` but not under the `uv run pytest` that the README,
   the documentation and CI all use.
+
+  A third defect was found while writing the setup guide, and it blocked the
+  phase entirely under Compose. ADR 0010 listed "the non-root uid in the
+  Dockerfile" as a consequence of adding filesystem code and nothing acted on
+  it. Docker initialises a new named volume from whatever the image holds at
+  the mount point, ownership included, so with no directory in the image the
+  course volume arrived owned by root while the process runs as uid 10001.
+  The startup check then did exactly what it exists to do and refused to
+  start. The image now creates the directory as its own user, and a static
+  test asserts the Dockerfile, the Compose mount and the setting default all
+  name the same path. An existing deployment needs the stale volume removed
+  once, because Docker never re-initialises a volume that already has content.
 
   The documentation correction ADR 0007 required is applied: this repository
   claimed in two places that the worker handler is a pure function and that

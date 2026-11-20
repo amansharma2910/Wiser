@@ -352,6 +352,34 @@ def test_the_course_volume_is_declared_and_gitignored():
     assert result.returncode == 0, "course files must not be committable"
 
 
+def test_the_image_owns_the_course_directory():
+    """ADR 0010 named this consequence and nothing acted on it.
+
+    Docker initialises a new named volume from whatever the image has at the
+    mount point, ownership included. With no directory in the image the volume
+    arrives owned by root, the non-root process cannot write to it, and the
+    startup check refuses to start the app. Phase 2 could not run under
+    Compose at all until the image created the directory as its own user.
+
+    Three places have to agree on the path: the Dockerfile, the Compose mount
+    and the setting default. This asserts all three rather than one.
+    """
+    from wiser.config import Settings
+
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    compose = (REPO_ROOT / "docker-compose.yml").read_text()
+    configured = str(Settings(_env_file=None).course_files_dir)
+
+    assert "mkdir -p /var/lib/wiser/courses" in dockerfile
+    assert "chown -R wiser:wiser /app /var/lib/wiser" in dockerfile
+    assert "USER wiser" in dockerfile
+    assert dockerfile.index("mkdir -p /var/lib/wiser/courses") < dockerfile.index("USER wiser"), (
+        "the directory has to be created while the build still has root"
+    )
+    assert configured == "/var/lib/wiser/courses"
+    assert f"course_files:{configured}" in compose
+
+
 def test_the_backup_covers_both_artifacts():
     """ADR 0010 retired the claim that a pg_dump restore recovers everything,
     so a backup script that only dumps the database is now a half backup that

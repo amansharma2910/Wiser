@@ -221,7 +221,13 @@ docker compose logs -f app
 
 Three services, per ADR 0002. Postgres has no published port: it is reachable
 only from the Compose network, which is M17. Caddy is only needed for webhook
-mode and the Phase 5 dashboard.
+mode and the Phase 5 dashboard, so `docker compose up -d db app` is enough in
+polling mode.
+
+The image creates `/var/lib/wiser/courses` owned by the non-root user it runs
+as, because Docker initialises a new named volume from the image's contents
+and ownership. A volume created before that change stays root-owned and the
+app refuses to start; `docker volume rm wiser_course_files` fixes it once.
 
 ### Switching transport
 

@@ -320,6 +320,26 @@ for tuning prompts.
   `service.py`: the step logic is where the correctness lives and it should be
   readable as such.
 
+## Defect Found After Implementation
+
+**The course volume arrived owned by root, and Phase 2 would not start under
+Compose.** ADR 0010 listed the non-root uid in the Dockerfile as a
+consequence of adding filesystem code, and nothing acted on it. Docker
+initialises a new named volume from whatever the image has at the mount
+point, ownership included; the image had nothing there, so the volume was
+created root-owned while the process runs as uid 10001. `ensure_writable`
+then refused to start the app, which is the check working rather than
+failing.
+
+The image now creates `/var/lib/wiser/courses` owned by its own user before
+dropping privileges, and a static test asserts the Dockerfile, the Compose
+mount and the `WISER_COURSE_FILES_DIR` default all name the same path. Three
+places have to agree, and nothing else would have caught them drifting.
+
+**An existing deployment needs `docker volume rm wiser_course_files` once.**
+Docker never re-initialises a volume that already has content, so rebuilding
+the image alone does not fix a volume created before this change.
+
 ## Open Obligations
 
 1. **The live end-to-end run**, success criterion 11 and manual tests 11

@@ -31,7 +31,19 @@ COPY scripts/entrypoint.sh ./scripts/entrypoint.sh
 RUN uv sync --frozen --no-dev && chmod +x ./scripts/entrypoint.sh
 
 # Nothing in this process needs root.
-RUN useradd --create-home --uid 10001 wiser && chown -R wiser:wiser /app
+#
+# The course directory is created here, owned by that user, because Docker
+# initialises a new named volume from whatever the image has at the mount
+# point, ownership included. Without this the volume arrives owned by root,
+# the non-root process cannot write to it, and ADR 0010's startup check does
+# exactly what it is supposed to do: refuse to start. That is correct
+# behaviour reporting a packaging defect, and the defect is here.
+#
+# The path matches the course_files mount in docker-compose.yml and the
+# WISER_COURSE_FILES_DIR default. All three move together or none do.
+RUN useradd --create-home --uid 10001 wiser \
+    && mkdir -p /var/lib/wiser/courses \
+    && chown -R wiser:wiser /app /var/lib/wiser
 USER wiser
 
 EXPOSE 8000
