@@ -1,0 +1,334 @@
+# Feature: Course Planner
+
+Phase 2 of Wiser. Implemented 2026-11-20 against
+docs/plans/implementation_plan_course-planner_1.md (v1, approved), with
+ADR 0007, ADR 0010 and the Phase 2 amendment to ADR 0006.
+
+## What It Does
+
+A user names a concept, answers four questions, and receives a syllabus: a
+timeline, topics and subtopics, and a read list drawn from material that was
+actually retrieved and checked. If the estimate runs past three weeks the
+agent says so and offers three real ways out. Nothing is persisted as a course
+until the user approves it.
+
+This is the first phase that produces user-facing value, and the first whose
+output quality is a matter of judgement rather than correctness.
+
+## Status Against the Plan
+
+| Group | Count | Implemented |
+| :---- | :---- | :---- |
+| Must (M1 to M16) | 16 | 16 |
+| Should (S1 to S4) | 4 | 4 |
+| Could (C1, C2) | 2 | 0. A worked example in the syllabus and user-supplied links are both additive and neither was needed to close an acceptance criterion |
+| Acceptance criteria (CP-AC-1 to CP-AC-17) | 17 | 17 automated. The live end-to-end run in success criterion 11 needs three credentials that do not exist yet |
+| Automated test cases (1 to 24) | 24 | 24, realised as 162 tests across unit, integration and static |
+
+## Implementation Detail
+
+### The step machine, which is the whole design
+
+One worker run performs exactly one bounded planner step, commits its result
+through `RunOutcome.writes`, and writes a continuation event straight into the
+inbox. The worker's existing one second poll picks it up about four seconds
+later.
+
+ADR 0007 decision 2 measured the alternative: a timer costs 0 to 64 seconds of
+pure scheduling latency, about 34 on average, because a timer row becomes an
+inbox event only on the next 60 second scheduler tick. A six step plan chained
+that way spends three and a half minutes waiting on the clock before any model
+time. CP-AC-10 is the only thing holding that argument to account, and it
+asserts a median handoff under 10 seconds measured from the `runs` table.
+
+The steps:
+
+```
+collect_intake ──> estimate ──> research (one topic per run) ──> draft
+                      |                                            |
+                      v (over three weeks)                         v
+            await_length_choice                                 present
+                      |                                            |
+          narrow / split re-estimate, proceed continues            v
+                                                           await_approval
+                                                                   |
+                           approve ──> commit_course ──> done      |
+                           revise ──> draft (version + 1) <--------+
+```
+
+`await_length_choice` and `await_approval` are the two steps that end a run
+without enqueueing a continuation, because what they are waiting for is a
+person. Everything else chains.
+
+### What stops a run running long
+
+Two guards, at different levels. The gateway declines to start a retry that
+cannot finish inside the remaining step deadline, and the step body is wrapped
+in `asyncio.timeout(planner_step_budget_seconds)`. A timeout is absorbed like
+any other vendor failure: recorded on the planner record, retried on the
+planner's own schedule, and the event completes normally.
+
+The guard is in the planner rather than in the worker on purpose. A
+worker-level timeout would abort the whole run including its commit, losing
+the batch to the lease, which is worse than the problem it solves.
+
+### Vendor failures never leave the handler
+
+ADR 0007 decision 6. Before Phase 2 this did not matter: a pure handler fails
+for programming reasons. With network I/O inside a run, an escaping failure
+would release the batch, the one second poll would reclaim it, and five
+attempts would be gone in about five seconds, dead-lettering the user's
+message during a thirty second provider outage.
+
+So `_execute_step` catches `ModelError`, `SearchError`, `CourseFileError`,
+`TimeoutError` and `OSError`, records the attempt, and schedules a retry timer.
+Separately, and independently useful, the worker's own event retry path gained
+the backoff it never had, reusing the outbox schedule per ADR 0006 parameter
+14.
+
+### Domain writes, and the third list
+
+`RunOutcome` gained `writes`, a list of `DomainWrite(op, payload)` applied by
+the worker inside the transaction that already commits the outbox write, the
+timer write, the event completion and the run record. The rejected alternative
+was handing the handler a connection, which would let a planner write escape
+that boundary.
+
+Every op is idempotent, which is what M11 requires and what makes M10 safe:
+with I/O inside a run, a crash can now land between an external effect and the
+commit. Course creation is keyed on the session rather than on the run, topics
+on `(course_id, position)`, read list items on `(session_id, url_canonical)`,
+syllabus versions on `(session_id, version)`. A step that runs twice produces
+one of each.
+
+The handler reads freely and writes only this way. Reads cannot escape a
+transaction boundary; writes can.
+
+### The two stores, and the order they are written in
+
+ADR 0010. Postgres holds the structured spine and markdown holds the
+narrative, and the split in section 5 of the plan is normative rather than
+advisory. The file is written **before** the Postgres commit, inside the step.
+Three cases cover it:
+
+- A failed file write fails the step before it commits, so the two can never
+  disagree in the direction that matters.
+- A crash between the file write and the commit leaves a file with no
+  committed row, which is inert and is overwritten when the step retries.
+- A retried step after a model call produces different prose, and that is
+  acceptable precisely because the file is narrative: the committed row
+  decides what the course is.
+
+`render_course_markdown` is a pure function of its arguments, which is what
+makes the retry honest. The update log in particular is rendered from entries
+accumulated on the planner record rather than appended to the file, because a
+read-modify-write would duplicate a line on every retry.
+
+### One conversation, one course, enforced by the database
+
+Two partial unique indexes, both on a constant expression so they permit
+exactly one row:
+
+- `planner_sessions_one_open_idx`, over the four open statuses.
+- `courses_one_live_idx`, over `active` and `paused`. Paused is included
+  because a course paused on the spend ceiling is still the user's course, and
+  permitting a second one while it waits would be the same defect wearing a
+  different status.
+
+The code refuses with an explanation; the index is what makes the refusal a
+fact rather than a convention.
+
+### LangGraph, honestly
+
+ADR 0007 decision 3. A graph is built per step from the planner record and
+discarded at the end of it, with no checkpointer, so the planner record is the
+only source of truth and there is one commit authority. The checkpointer was
+rejected because it runs on psycopg, contradicting ADR 0002's asyncpg
+discipline, and because it commits on its own schedule inside a transaction
+the worker already owns.
+
+What it does today is small and the ADR says so: three named nodes, prepare,
+call and shape, with explicit edges. What it buys is that a step which fails
+says which phase failed, and that Phase 3's branching session flow arrives
+against code that anticipated it.
+
+## Key Files and Entry Points
+
+| File | Holds |
+| :---- | :---- |
+| `backend/src/wiser/planner/service.py` | The step machine: routing, the steps, pause and resume, failure handling |
+| `backend/src/wiser/planner/state.py` | Pure arithmetic: intake order, commands, the length check, the revision cap, chunking |
+| `backend/src/wiser/planner/markdown.py` | `render_course_markdown`, pure |
+| `backend/src/wiser/planner/files.py` | The only filesystem code in the system. Atomic writes, startup check |
+| `backend/src/wiser/planner/schemas.py` | The four structured outputs, with the topic and subtopic bounds |
+| `backend/src/wiser/planner/prompts.py` | Every prompt, in one place, never logged |
+| `backend/src/wiser/planner/copy.py` | Everything the planner says to the user |
+| `backend/src/wiser/planner/graph.py` | The per-step LangGraph |
+| `backend/src/wiser/worker/handler.py` | The seam. Routes an event to the planner or to the Phase 1 behaviour |
+
+Operator entry point: `wiser plan-course --concept X` drives a whole course
+through the real worker with no Telegram, answering its own questions, and
+prints every message and the resulting rows.
+
+## Interfaces and Contracts
+
+### Handler (`worker/handler.py`)
+
+```python
+async def handle(events, *, clock, run_id=None, correlation_id=None) -> RunOutcome
+```
+
+**This changed in Phase 2 and the change is the point.** Phase 1's handler was
+pure and synchronous. The transaction boundaries have not moved: what sits
+between them now includes network I/O that can fail.
+
+A handler constructed with no planner behaves exactly as Phase 1 did. That is
+not a convenience: it is what lets a worker be built with no vendor credential
+at all, and it is what CP-AC-16 asserts has not changed.
+
+### DomainWrite (`models.py`)
+
+A closed set of seven ops, dispatched through `_DOMAIN_WRITERS` in
+`repository.py`. An unrecognised op raises, failing the run loudly rather than
+dropping a write.
+
+### Planner (`planner/service.py`)
+
+```python
+def context(outcome, **kwargs) -> PlannerContext
+async def takes(event, ctx) -> bool
+async def handle(event, ctx, *, now) -> bool
+async def finish(ctx, *, now) -> None
+```
+
+The session is loaded once per run, mutated by every event in the batch, and
+written once. A batch legitimately holds a user message and a continuation
+together, because `claim_batch` takes everything claimable, and ADR 0007
+decision 8 writes for that case rather than against it. It is also what makes
+CP-AC-9 pass.
+
+## Traceability Matrix
+
+| ID | Where |
+| :---- | :---- |
+| M1 | `_capture_intake`, `next_question`, state on `planner_sessions.intake` |
+| M2 | The `courses` table and `courses_one_live_idx` |
+| M3 | The `topics` and `subtopics` tables |
+| M4 | `render_course_markdown`, `CourseFiles.write` |
+| M5 | `_step_estimate`, `_length_choice`, `CourseEstimate.narrower_concept` and `split_sequence` |
+| M6 | `copy.syllabus`, which names unsourced topics |
+| M7 | `_approval_reply`, `intent_from_command`, `ReplyClassification` |
+| M8 | `SAVE_SYLLABUS_VERSION` and `SUPERSEDE_SYLLABUS_VERSIONS` |
+| M9 | `_execute_step`, `_queue_continuation`, the `internal` event source |
+| M10 | `Handler.handle` is async; `Worker._execute` awaits it |
+| M11 | Every domain write is keyed on the session rather than the run |
+| M12 | `planner/graph.py`, rebuilt per step, no checkpointer |
+| M13 | `_abandon`, `CANCEL_TIMERS` |
+| M14 | Every persisted model result goes through `gateway.structured` |
+| M15 | Fourteen events in `telemetry/base.py` |
+| M16 | One `budget_scope` per session, carried onto the course row |
+| S1 | `chunk_message`, below the adapter's 4096 character truncation |
+| S2 | `/status`, `copy.status_line` |
+| S3 | Reminder and expiry timers from `_step_present` |
+| S4 | `wiser plan-course` |
+
+| ID | Verified by |
+| :---- | :---- |
+| CP-AC-1 | A new worker and handler mid-intake; the conversation resumes at the right question |
+| CP-AC-2 | All three paths driven: narrow re-estimates, split plans only the first, proceed continues |
+| CP-AC-3 | `courses.over_three_weeks_ack` and `oversize_path` after the proceed path |
+| CP-AC-4 | Every link in the syllabus traced back to an accepted row; an empty topic named |
+| CP-AC-5 | Every shared fact compared between the spine and the file |
+| CP-AC-6 | "looks good" approves; a 0.4 confidence reply produces a question |
+| CP-AC-7 | Three revisions succeed, the fourth is refused, superseded versions retained |
+| CP-AC-8 | Run durations from the `runs` table, plus a hung step cut off at the budget |
+| CP-AC-9 | A `/status` injected mid-plan, answered before the syllabus is queued |
+| CP-AC-10 | Median handoff gap from the `runs` table |
+| CP-AC-11 | `crash_mid_step` armed: one course, one syllabus message, unique idempotency keys |
+| CP-AC-12 | `crash_after_markdown` armed: the orphan is overwritten byte for byte; a failed write commits nothing |
+| CP-AC-13 | Abandon: no course, no pending timers, two cancelled, no pending continuation |
+| CP-AC-14 | Refusals from both ends, plus both unique indexes asserted directly |
+| CP-AC-15 | A syllabus produced at 23:00 is held, and planning does not wait |
+| CP-AC-16 | The characterisation suite, written against the synchronous handler and unchanged since |
+| CP-AC-17 | One reminder, no second reminder, then expiry |
+
+## Deviations From the Plan
+
+### 1. The estimate carries the narrow and split proposals
+
+Rather than two further model calls at the moment the warning is shown.
+`CourseEstimate` always returns `narrower_concept` and `split_sequence`; they
+are ignored unless the course runs long. One call is cheaper than three, and
+M5 requires narrowing to produce something concrete rather than an invitation
+to try again. The cost is a slightly larger estimate response on every course.
+
+### 2. The length choice is matched, not classified
+
+M7 requires the syllabus reply to be classified through the gateway, and it
+is. The narrow, split or proceed choice is matched against commands and plain
+words instead, and an unrecognised reply asks again. The three options are
+named in the message the user is replying to, so the ambiguity that makes
+classification necessary for approval is not present here, and a model call
+per choice would be spent for nothing.
+
+### 3. The schedule is computed, not asked for
+
+`schedule_days` spreads topics across the estimated days in code. A model
+would occasionally get the arithmetic wrong, and a wrong schedule is the kind
+of error a reader notices and loses confidence over.
+
+### 4. A short intake answer is taken at face value
+
+`_extract_field` only calls the model when a reply is longer than 80
+characters or contains a question mark. "beginner" needs no extraction, and
+the common case costs nothing.
+
+### 5. A replayed `/setup` re-seeds rather than being captured
+
+Not a deviation from the plan so much as a case it did not anticipate. The
+session row commits outside the run transaction, because the partial unique
+index can only enforce one open conversation against a committed row. A crash
+in that window leaves the `/setup` message claimable again, and capturing the
+replay as an intake answer would store the literal command as the concept. A
+replayed `/setup` re-seeds idempotently, and an unrecognised command during
+intake is answered rather than stored. Three integration tests cover it.
+
+### 6. `wiser plan-course` drives the real worker
+
+S4 asks for a command that plans a course end to end with fakes. It could have
+called the planner steps directly and been shorter. Driving the real worker
+against the real database means what it exercises is the step machine rather
+than a parallel implementation of it, which is the only version worth having
+for tuning prompts.
+
+## Pointers for Developers
+
+- **One step per run is a rule, not a tendency.** A user message that moves
+  the plan forward enqueues a continuation rather than running the next step
+  inline. Running two steps in one run would break CP-AC-8 and CP-AC-9
+  together.
+- **A continuation names the step it expects.** If the session has moved on,
+  the continuation is stale and is ignored. That is what makes a redelivered
+  internal event a no-op, and the inbox cannot deduplicate it because an
+  internal event carries no `update_id`.
+- **Everything durable goes on `outcome.writes`.** If you reach for a
+  connection in the planner to write something, the boundary that makes a
+  partial run impossible has just been bypassed.
+- **The markdown file is never the point of record.** Postgres is. The file
+  can be deleted and regenerated; a course row cannot.
+- **`copy.py` is the only place the agent speaks.** Keep message text out of
+  `service.py`: the step logic is where the correctness lives and it should be
+  readable as such.
+
+## Open Obligations
+
+1. **The live end-to-end run**, success criterion 11 and manual tests 11
+   through 15. It needs a Telegram bot token, an OpenRouter key and an Exa key.
+2. **The backup and restore drill, re-executed against both artifacts.**
+   ADR 0010 made a complete restore two artifacts rather than one, and AC-20's
+   claim is stale until the drill has been run against the pair. `backup.sh`
+   and `restore.sh` were extended; the drill itself needs a deployed stack.
+3. **Prompt quality is unmeasured.** Every automated test runs against a fake
+   whose output is synthesised or scripted. Nothing in the suite says whether
+   a real syllabus is any good, and manual test 11 is the first time anyone
+   finds out.

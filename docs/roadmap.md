@@ -83,6 +83,35 @@ event has ever been received, and instrumented means arriving somewhere
 readable rather than merely being emitted. Section 6a of that document lists
 the four steps that gate the flip.
 
+### Implementation state of Phase 2
+
+The three checkboxes stay unticked and the statuses stay `approved` for the
+same reason event-backbone's does: the definition of done requires a plan
+status of `shipped`, and release-mode owns that flip. This section records
+what is actually built.
+
+| Item | State |
+| :---- | :---- |
+| model-gateway, Must M1 to M12 | 12 of 12 implemented |
+| model-gateway, Should S1 to S4 | 4 of 4 implemented |
+| model-gateway, Could C1 | Not built. Pre-dispatch cost estimation is unnecessary at sub-cent calls against a 2 USD ceiling |
+| material-researcher, Must M1 to M11 | 11 of 11 implemented |
+| material-researcher, Should S1 to S4 | 4 of 4 implemented |
+| material-researcher, Could C1 and C2 | Not built. Both are optimisations and neither is reachable at two items per topic |
+| course-planner, Must M1 to M16 | 16 of 16 implemented |
+| course-planner, Should S1 to S4 | 4 of 4 implemented |
+| course-planner, Could C1 and C2 | Not built. Both additive, neither needed to close a criterion |
+| Acceptance criteria MG-AC, MR-AC, CP-AC | 41 of 41 have automated coverage. The live halves of MG-AC-1 and MR-AC-11 need keys |
+| Automated test cases | All 61 realised. The suite is 525 passing tests, up from 173 |
+| Import contracts | Five kept: AC-23, shared layers, M13, M3 and M1. The last two are new |
+| Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database |
+| The three release obligations | One done, two open. The handler unit coverage backfill is done, as 13 characterisation tests written against the synchronous handler and unchanged since. The restore drill against both artifacts and the band calibration both need a deployed stack or a key |
+| Remaining before ship | Manual tests 11 to 15, which need a Telegram bot token, an OpenRouter key and an Exa key. Nothing is blocked on code |
+
+**What the automated suite does not prove.** Every test runs against fakes
+whose output is scripted or synthesised, so nothing in it says whether a real
+syllabus is any good. Prompt quality is unmeasured until manual test 11.
+
 ## Business Objective Coverage
 
 | Objective | Status | Evidence |
@@ -100,6 +129,13 @@ Measurement coverage by milestone:
 | M2 | docs/metrics/model-gateway_tracking_plan.md | Accounted-call rate, target 100% | draft, same gate |
 | M2 | docs/metrics/material-researcher_tracking_plan.md | Grounded-topic rate, target 90% | draft, same gate |
 | M2 | docs/metrics/course-planner_tracking_plan.md | Usable-course rate, a per-course verdict | draft, same gate |
+
+All twenty-six M2 events are instrumented in code as of 2026-11-20, behind the
+same ADR 0004 adapter, and an integration test asserts that none of them
+carries a concept, a query, a URL or any syllabus text. They stay `draft` for
+the Phase 1 reason: no PostHog project exists, so no event has ever been
+received, and instrumented means arriving somewhere readable rather than
+merely being emitted.
 
 The M2 plans measure whether Phase 2 produces a course worth running and at what cost. They deliberately stop short of claiming any movement on the two objectives above. The grounded-topic target is 90 rather than 100 percent on purpose: a topic can legitimately have no good material, and a target of 100 would create pressure to loosen the verification bands that exist to prevent exactly that.
 
@@ -125,10 +161,9 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 1 has no outstanding engineering work. Items 1 to 7 are blocked on an
-account or on wall clock, not on code. Item 8 is Phase 2 and can start in
-parallel: nothing in Phase 2 planning waits on Phase 1 shipping. Item 9 stays
-unscheduled.
+Neither Phase 1 nor Phase 2 has outstanding engineering work. Items 1 to 7
+close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
+Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 
 1. **Create the accounts.** A Telegram bot via BotFather, then send it
    `/start` once from the allowlisted account, because a bot cannot message a
@@ -153,45 +188,46 @@ unscheduled.
    tracking plan to `instrumented`.
 7. **Run release-mode.** It flips the plan to `shipped`, sets the tracking
    plan `review_due`, writes the changelog entry, and triggers roadmap-mode.
-8. **Implement Phase 2.** Planning is complete across all four modes and the
-   three plans are `approved` as of 2026-11-20. ADRs 0007 to 0010 accepted
-   with 0001, 0004, 0006 and 0008 amended, section 11 recording the chosen
-   approach in each plan, section 12 carrying 41 acceptance criteria with
-   their test cases, edge cases and five new manual procedures, and three
-   tracking plans with their taxonomies and review checkpoints. A
-   pre-implementation audit found and fixed four cross-document
-   contradictions, so the set now agrees with itself.
+8. **Verify Phase 2 against the real vendors.** The code is complete as of
+   2026-11-20: 525 tests pass, five import contracts hold, and migration 0002
+   applies and reverses cleanly. What is left is the half no fake can do.
 
-   **Three release obligations carry into implementation.** The backup and
-   restore drill is re-run against both artifacts, which AC-20 now requires
-   explicitly. The relevance band values in ADR 0006 parameter 19 are
-   calibrated against a real result set in manual test 12, since they are the
-   least grounded numbers in the system. And the worker handler gains the unit
-   coverage it has never had, since this phase rewrites that seam.
+   **Two keys unblock everything else.** An OpenRouter key and an Exa key,
+   both obtainable now and neither dependent on Phase 1 shipping. Without
+   them the system still runs: the gateway and the search adapter fall back to
+   fakes in development, each logging a CRITICAL line, and in production they
+   refuse to start rather than fabricate a syllabus.
 
-   **Two values are assumptions until real data replaces them.** The 1.00 USD
-   median cost target, whose first real reading is step 16 of manual test 11,
-   and the four relevance band numbers above.
+   Then manual tests 11 to 15 in docs/user_testing_documentation.md, in this
+   order, because each one depends on the last having worked:
 
-   Phase 2 is not blocked on Phase 1 shipping. Its only dependencies are an
-   OpenRouter key and an Exa key, both obtainable now.
+   - **Test 11**, one course end to end. It is the single most important
+     manual test in the phase and it closes the live halves of MG-AC-1 and
+     MR-AC-11 along with success criteria that no automated test can reach.
+     Step 16 produces the first real cost figure.
+   - **Test 12**, the three week warning, which also carries the band
+     calibration in step 10.
+   - **Tests 13 to 15**, approval behaviour, the spend ceiling, and the two
+     new crash points.
 
-   **One item needs architecture-mode again, briefly.** qa-mode established
-   that spend must commit in its own transaction as soon as a call returns,
-   independently of whether the run commits, because the ceiling is enforced
-   from recorded spend and a repeating crash would otherwise spend without
-   ever tripping it. That is a deliberate exception to ADR 0007's rule that
-   domain writes reach Postgres through `RunOutcome`, and it is currently
-   recorded only in section 12 of the model-gateway plan. ADR 0008 needs a
-   short amendment.
+   **Two release obligations are still open.** The backup and restore drill
+   must be re-executed against both artifacts, because ADR 0010 made a
+   complete restore two files rather than one and AC-20's claim is stale until
+   it has been. And the four relevance band values in ADR 0006 parameter 19
+   are calibrated against a real result set in manual test 12, since they are
+   the least grounded numbers in the system. The third obligation, backfilling
+   the worker handler's unit coverage, is discharged.
 
-   **Three obligations are now release blocking for Phase 2.** The backup and
-   restore drill is re-run against both artifacts, because ADR 0010 makes the
-   Phase 1 single-artifact version insufficient. The relevance band values in
-   ADR 0006 parameter 19 are calibrated against a real result set in manual
-   test 12, since they are the least grounded numbers in the system. And the
-   worker handler gains the unit coverage it has never had, since this phase
-   rewrites that seam.
+   **Two values stay assumptions until real data replaces them**: the 1.00 USD
+   median cost target and the four band numbers above.
+
+   **One thing the suite cannot tell you.** Every automated test runs against a
+   fake model and a fake search adapter, so the whole suite is silent on
+   whether a real syllabus is worth reading. `wiser plan-course --concept X`
+   drives the real worker with real vendors when keys are present, and is the
+   cheapest way to iterate on prompts before putting a course in front of
+   anyone.
+
 9. Add WhatsApp as a second channel if and when the product proves out.
    Registered on the checklist, deliberately unscheduled.
 
@@ -211,6 +247,80 @@ unscheduled.
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
 
 ## Changelog
+
+- 2026-11-20: Phase 2 implemented. Seventy-one Python modules against
+  forty-nine, 525 passing tests against 173, and five import contracts where
+  there were three. Migration 0002 adds seven tables and amends two Phase 1 columns on
+  `events`: `available_at`, which gives the retry path the backoff ADR 0006
+  parameter 14 specifies, and a widened source constraint admitting
+  `internal`, which is the self-enqueued continuation ADR 0007 chose over a
+  timer. The gateway, the researcher and the planner are all shared layers,
+  so the four modules stay independent and the processing core imports
+  neither vendor.
+
+  Four things were found while building that the plans had not anticipated,
+  and each is recorded at the point it bites rather than only here. The
+  relevance band parameter and its own acceptance criterion disagree on a
+  result set whose best score sits just over the floor; the criterion was
+  taken as the intent, so a set that does not clear the floor by the accept
+  margin now rejects outright rather than escalating to a paid judgement.
+  `available_at` had to be supplied by the application clock rather than
+  defaulting to the database one, because the compressed-clock tests would
+  otherwise have found nothing claimable, which is the rule in `wiser.clock`
+  restated. The ledger row has to be written once per answered call rather
+  than inside the dispatch loop, or a schema violation followed by a re-ask
+  counts the same money twice and the ceiling fires early. And the update log
+  has to live on the planner record rather than being appended to the file,
+  because the entries are written several runs before the file is and a
+  read-modify-write would duplicate a line on every retry.
+
+  Two task slots named during planning were never created: `concept_narrow`
+  and `concept_split` folded into the estimate, which returns both proposals
+  on every call, because one call is cheaper than three. A slot was added in
+  their place, `setup_classification`, which open question 4 requires and
+  which no slot existed for. Its spend attributes to a per-day unattributed
+  scope, since no course exists at that point and a fixed scope would
+  eventually reach its ceiling and refuse every classification forever.
+
+  A review before declaring the phase done found one defect the suite had not
+  reached, and it is recorded because the window is subtle. The planner
+  session row commits in its own transaction, since the partial unique index
+  can only enforce one open conversation against a committed row. That leaves
+  a window where the session exists and the run's outcome does not, so the
+  `/setup` message is claimable again, and the replay was being captured as an
+  intake answer: the concept would have become the literal command string, or
+  worse the stated level. A retry that produces a different result is the one
+  thing M11 forbids, and the crash tests all live in neighbouring windows
+  without touching this one. A replayed `/setup` now re-seeds the concept
+  idempotently, an unrecognised command during intake is answered rather than
+  stored, and three integration tests cover it, each confirmed to fail
+  without the fix.
+
+  A second defect surfaced while writing the local runbook, and it was in the
+  suite rather than in the system. `Settings(_env_file=None)` disables the
+  dotenv file and nothing else, so every exported `WISER_` variable still
+  reached every Settings the tests build. Operating Wiser locally means
+  exporting several of them, and the quiet hours override in particular made
+  nine tests fail for reasons unrelated to the code under test. CI never saw
+  it because CI exports exactly one variable. The suite now strips ambient
+  `WISER_` configuration before collection, keeping only `WISER_TEST_DSN`,
+  and names what it ignored so nobody wonders why their export had no effect.
+  A static test asserts the guard is still there. Two other tests were fixed
+  in the same pass: they imported the conftest as a module, which resolves
+  under `python -m pytest` but not under the `uv run pytest` that the README,
+  the documentation and CI all use.
+
+  The documentation correction ADR 0007 required is applied: this repository
+  claimed in two places that the worker handler is a pure function and that
+  replacing it changes nothing about the transaction boundaries. The handler
+  is now async and performs network I/O. The boundaries did not move, and
+  DOCUMENTATION.md now names the three mechanisms that keep that true rather
+  than asserting purity it no longer has.
+
+  No scope change, so the three plans stay at v1 and their status stays
+  `approved`: release-mode owns the flip to `shipped`. Feature documentation
+  written to docs/features/ for all three, each with a traceability matrix and
+  its deviations recorded.
 
 - 2026-11-20: pre-implementation audit, then the three Phase 2 plans approved.
   The audit compared the documents against each other rather than against

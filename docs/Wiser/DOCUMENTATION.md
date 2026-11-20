@@ -1,15 +1,23 @@
 # Wiser Documentation
 
-Last updated: 2026-11-18, after the Phase 1 event-backbone implementation and
-the move to a monorepo layout.
+Last updated: 2026-11-20, after the Phase 2 implementation: the model
+gateway, the material researcher and the course planner.
 
 Wiser is an always-on learning agent for a single user. One short topic
 becomes a planned course, and the agent keeps the learner on track over
 Telegram. Source of scope is docs/PRD-Wiser.md.
 
-This document describes the system as built. Phase 1 is the event backbone
-and carries no learning content: the agent echoes, sets timers, and proves it
-can do so without losing or duplicating anything.
+This document describes the system as built.
+
+**Phase 1** is the event backbone and carries no learning content: the agent
+echoes, sets timers, and proves it can do so without losing or duplicating
+anything.
+
+**Phase 2** is the planned course. A message starts a setup conversation, the
+agent sizes the course, finds and verifies reading for each topic, drafts a
+syllabus and waits for approval before persisting anything. It is also the
+first phase with a bill, so every model call passes through one gateway that
+accounts for it and refuses to spend past a ceiling.
 
 ## Project Structure
 
@@ -55,16 +63,31 @@ backend/src/wiser/
   worker/              batch claiming, the handler, atomic commit
   sender/              outbox draining, retries, the ambiguous send policy
 
-  verify.py            assisted live verification against the real Bot API
-  faults.py            deliberate crash points for manual tests 6 and 7
+  backoff.py           the retry schedule, shared by the sender, the worker
+                       and the gateway
 
-backend/migrations/versions/   Alembic. 0001_event_backbone.py
+  gateway/             Phase 2, ADR 0008. base.py, service.py, openrouter.py,
+                       fake.py, pricing.py
+  research/            Phase 2, ADR 0009. base.py, service.py, bands.py,
+                       exa.py, fake.py, schemas.py
+  planner/             Phase 2, ADR 0007 and ADR 0010. service.py, state.py,
+                       markdown.py, files.py, schemas.py, prompts.py,
+                       copy.py, graph.py
+
+  verify.py            assisted live verification against the real Bot API
+  faults.py            deliberate crash points for manual tests 6, 7 and 15
+```
+
+```
+backend/migrations/versions/   Alembic. 0001_event_backbone.py,
+                               0002_planned_course.py
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
 
-Forty-nine Python modules, roughly 5,600 lines of source and 3,300 lines of
-tests.
+Seventy-one Python modules, 12,352 lines of source and 8,401 lines of tests. The three Phase 2 packages are shared layers, not modules: they sit
+below `api`, `scheduler`, `worker` and `sender` in the dependency map and
+never import any of them.
 
 Each of `api`, `scheduler`, `worker` and `sender` has a `__main__.py`, so
 each runs alone with `python -m wiser.<module>`. ADR 0002 runs them together
@@ -83,14 +106,26 @@ keep a later split a Compose change rather than a rewrite.
 | greenlet | 3.5.6 | Transitive, required by SQLAlchemy's asyncio support |
 | pydantic | 2.14.3 | Payload and configuration validation |
 | pydantic-settings | 2.16.3 | Environment configuration |
-| httpx | 0.28.1 | Outbound HTTP to Telegram, Resend and PostHog. Async |
+| httpx | 0.28.1 | Outbound HTTP to Telegram, Resend, PostHog, OpenRouter and Exa. Async |
+| langgraph | 1.2.23 | Phase 2, ADR 0007. Orchestrates inside one planner step, with no checkpointer |
 
 Development only: pytest 9.2.0, pytest-asyncio 1.5.0, ruff 0.17.5,
 import-linter 2.16.
 
 Managed by uv with a committed lockfile (ADR 0006), so a rebuild months from
-now resolves the same versions. There is no PostHog or Resend SDK: both are
-one HTTP call, and a thin adapter is cheaper than a dependency.
+now resolves the same versions.
+
+**There is still no vendor SDK.** PostHog, Resend, Telegram, OpenRouter and
+Exa are all hand-rolled on httpx, each behind a protocol with a fake beside
+it. Every one of them is a handful of HTTP calls, and a thin adapter is
+cheaper than a dependency plus its transitive tree.
+
+LangGraph is the one framework-scale dependency, and ADR 0007 is candid that
+it does little in Phase 2: a planner step is prepare, call, shape. It is
+adopted now so Phase 3's branching session flow arrives against code that
+anticipated it. Notably, its Postgres checkpointer is **not** used: it runs on
+psycopg, which would contradict ADR 0002's asyncpg discipline, and it commits
+on its own schedule inside a transaction the worker already owns.
 
 ## Cross-Module Dependency Map
 
@@ -114,16 +149,17 @@ and as automated test case 24.
                         | all depend on
                         v
       ingest, transport, repository, db, config, clock, logging,
-      models, quiet_hours, debounce, ids, outbox_state, state_keys
+      models, quiet_hours, debounce, ids, outbox_state, state_keys,
+      backoff, planner, research, gateway
                         |
                         v
-            channels / telemetry / alerts (ports)
+   channels / telemetry / alerts / gateway / research (ports)
                         |
                         v
                      Postgres
 ```
 
-Three contracts hold:
+Five contracts hold:
 
 1. **AC-23**: `api`, `scheduler`, `worker` and `sender` are independent.
 2. **Shared layers never import a module.** The arrow points one way only.
@@ -131,6 +167,13 @@ Three contracts hold:
    `ingest`, `transport.polling`, `transport.drain`, `repository`) never
    imports `channels.telegram`. Only a composition root constructs a concrete
    adapter, and it injects it.
+4. **M3** (Phase 2): the processing core never imports `gateway.openrouter`.
+5. **M1** (Phase 2): the processing core never imports `research.exa`.
+
+The last three are the same rule applied to three vendors, and they are the
+reason a Phase 5 WhatsApp channel, a different model provider or the Octen
+search fallback are each an added implementation rather than a change to any
+caller. All five run in pre-commit, in CI, and as static test cases.
 
 ## Setup and Run Instructions
 
@@ -156,10 +199,17 @@ directory second, so both invocation styles work.
 
 ```bash
 cp .env.example .env                              # token and user ID
+# ADR 0010 makes the course directory a startup check, and the shipped value
+# is the Compose volume mount. Point it somewhere writable for a local run.
+echo "WISER_COURSE_FILES_DIR=./courses" >> .env
 uv sync --project backend
 uv run --directory backend alembic upgrade head
 uv run --directory backend wiser run
 ```
+
+`./courses` is gitignored. Leaving the shipped value in place on a laptop is
+not a silent degradation: the process refuses to start and says which setting
+is wrong, which is the behaviour ADR 0010 asked for.
 
 ### Docker Compose
 
@@ -195,6 +245,9 @@ drain procedure.
 | `wiser drain-webhook` | The S5 drain, end to end. Manual test 10 |
 | `wiser webhook-info` | Inbound transport health |
 | `wiser set-webhook` / `wiser delete-webhook` | Transport switching by hand |
+| `wiser spend --days 30` | Model spend by day and by course, with an unpriced-call count |
+| `wiser research --concept X --topic T` | One research pass, printing every decision, reason and relative score |
+| `wiser plan-course --concept X` | A whole course end to end with no Telegram, driving the real worker |
 
 `wiser delete-webhook --drop-pending` exists but discards queued updates.
 Never use it during a drain.
@@ -203,19 +256,35 @@ Never use it during a drain.
 
 S3 requires a daily backup and a restore that has actually been executed.
 
+**A complete backup is two artifacts, from 2026-11-20.** ADR 0010 put the
+markdown course files on a named volume and made them authoritative for the
+narrative half of course state, so a `pg_dump` restore alone no longer
+recovers everything needed to operate. The restated claim: **Postgres holds
+all structured state and is the point of record; a complete restore is the
+database dump plus the file archive, taken from the same run.**
+
 ```bash
 ./backend/scripts/backup.sh                           # host crontab, daily
 ./backend/scripts/restore.sh backups/wiser-<stamp>.sql.gz wiser_restore_check
 ```
 
-`restore.sh` refuses to write over the live database. An opt-in Compose
-service does the same job inside Docker:
-`docker compose --profile backup up -d`.
+`backup.sh` writes `wiser-<stamp>.sql.gz` and `wiser-<stamp>-courses.tar.gz`
+with the same stamp, and removes both if either is empty, because a half
+backup that looks complete is worse than a failed one. `restore.sh` finds the
+archive by swapping the suffix, refuses to write over the live database, and
+refuses to extract over an existing directory. An opt-in Compose service does
+the same job inside Docker: `docker compose --profile backup up -d`.
 
-The drill was executed on 2026-11-18 against a live stack: three events,
-three outbox rows and one run backed up and restored with matching counts,
-and the restored database had zero claimable rows, so a restored instance
-resends nothing.
+The drill was executed on 2026-11-18 against a live stack, before the file
+archive existed: three events, three outbox rows and one run backed up and
+restored with matching counts, and the restored database had zero claimable
+rows, so a restored instance resends nothing.
+
+**That drill is now incomplete and re-executing it against both artifacts is
+an open obligation**, recorded in docs/features/course-planner_doc.md. A
+database restored from today against files from yesterday is a subtly broken
+course rather than an obviously broken one, which is why the pair shares a
+stamp.
 
 ### Checks
 
@@ -235,11 +304,21 @@ The secret scan always covers the whole monorepo, whatever directory it is
 run from, because it anchors on the git toplevel rather than the cwd.
 
 Integration tests skip without `WISER_TEST_DSN`, deliberately: a skipped
-delivery guarantee test that reports success is worse than no test.
+delivery guarantee test that reports success is worse than no test. Check the
+count rather than the exit status.
+
+The suite also strips every other `WISER_` variable from the environment
+before collection, and says which ones it ignored. `Settings(_env_file=None)`
+turns off the dotenv file and nothing else, so without that guard a shell
+configured for local operation silently changes what a test asserts.
 
 ## Architectural Overview
 
 ### The loop
+
+docs/wiser-architecture.mermaid is backbone-scoped and was last updated for
+the Phase 1 channel change. The Phase 2 packages do not appear on it. The
+diagrams below are the current picture.
 
 ```
 Telegram ──(webhook or getUpdates)──> ingest ──> events
@@ -259,7 +338,29 @@ scheduler ──(60s tick)──> timers ──fired─────────�
 Everything is durable at every step, and nothing is acknowledged before it is
 stored.
 
-### The five guarantees, and where each lives
+Phase 2 added one arrow to that diagram, and ADR 0007 calls it the single
+genuinely new pattern in the phase:
+
+```
+                                            worker claims a batch
+                                                   |
+                                         one planner step, bounded
+                                                   |
+                                   one transaction |
+                                                   v
+             outbox + timers + domain writes + events done + run
+                                                   |
+                            a continuation event ──+──> back into events
+```
+
+A run writes its own next step into the inbox, and the worker's existing one
+second poll picks it up about four seconds later. A timer would have cost 0 to
+64 seconds, about 34 on average, because a timer row becomes an inbox event
+only on the next 60 second scheduler tick. The `internal` event source exists
+so that the inbox no longer being purely a record of things that happened
+outside the system stays visible in the data rather than inferred.
+
+### The eight guarantees, and where each lives
 
 | Guarantee | Mechanism | Where |
 | :---- | :---- | :---- |
@@ -268,6 +369,9 @@ stored.
 | Only one run at a time | `pg_try_advisory_lock` on a dedicated connection | `db.Database.advisory_lock` |
 | A crashed run loses nothing and duplicates nothing | Claim commits alone with a lease; the outcome commits atomically | `worker.service.Worker` |
 | Nothing sends at 02:00 | Quiet hours gate at queue time and again at send time | `quiet_hours`, `sender.service` |
+| No run holds the lock for longer than 120 seconds | One bounded step per run, a step deadline the gateway honours, and `asyncio.timeout` around the step body | `planner.service.Planner` |
+| A course cannot spend past its ceiling | Checked before dispatch, against a ledger that commits separately | `gateway.service.ModelGateway` |
+| A step that runs twice produces one result | Every domain write keyed on the session rather than the run | `repository.apply_domain_write` |
 
 ### Acknowledgement contract
 
@@ -294,26 +398,74 @@ annoying; a lost lesson is a missed session that the nudge policy escalates
 against the user. The window is narrowed to one network round trip, not
 closed, because it cannot be closed.
 
+### Where vendor failures stop
+
+ADR 0007 decision 6, and it matters more than it looks. Before Phase 2 the
+handler was pure, so it failed only for programming reasons. With network I/O
+inside a run, a failure that escaped the handler would release the batch, the
+one second poll would reclaim it immediately, and five attempts would be gone
+in about five seconds: a thirty second provider outage would dead letter the
+user's message.
+
+So the planner catches every vendor failure, records it on its own record and
+retries on its own schedule, leaving the event to complete normally. And the
+worker's event retry path gained the backoff it never had, reusing the outbox
+schedule rather than inventing a second one.
+
+### The two stores, and the order they are written in
+
+ADR 0010. Postgres holds the structured spine and markdown holds the
+narrative, and the split is normative: a fact the system queries or branches
+on lives in Postgres, and a fact a human or a model reads as narrative lives
+in the file. Nothing is duplicated except the course identifier and the
+syllabus version, which are the join.
+
+The file is written **before** the Postgres commit, inside the step. A failed
+file write fails the step before it commits, so the two can never disagree in
+the direction that matters; a crash in between leaves a file with no committed
+row, which is inert and is overwritten on retry. Postgres is the point of
+record, always.
+
 ### Schema
 
-Four backbone tables from ADR 0001, plus one operational table.
+Four backbone tables from ADR 0001, one operational table, and seven from
+Phase 2.
 
 | Table | Holds |
 | :---- | :---- |
-| `events` | The inbox. Inbound updates and fired timers, with status, lease and raw payload |
+| `events` | The inbox. Inbound updates, fired timers and continuations, with status, lease, backoff and raw payload |
 | `timers` | Scheduled work. Kinds are open ended so later phases add their own |
 | `outbox` | Outbound messages with an idempotency key and a state machine |
-| `runs` | The audit log PRD 7.2 requires, with model, token and cost columns null until Phase 2 |
+| `runs` | The audit log PRD 7.2 requires. Its model, token and cost columns were null throughout Phase 1 by design and carry real values from Phase 2 |
 | `system_state` | Operational cursors. See the deviation note in the feature doc |
+| `planner_sessions` | The step machine's record. Authoritative for a plan in progress. One open session at a time, by partial unique index |
+| `courses` | The structured spine of an approved course. One live course at a time, by partial unique index |
+| `topics`, `subtopics` | The ordered course outline Phase 3 reads |
+| `syllabus_versions` | Every version offered, superseded rather than edited |
+| `read_list_items` | Verified reading with its extract, decision, reason and judge. Phase 3 writes quizzes from this text |
+| `model_calls` | The append-only spend ledger. The one table written outside the run transaction |
+
+Two Phase 1 columns were added in migration 0002: `events.available_at`, which
+gives the retry path its backoff, and the widened `events.source` check
+constraint that admits `internal`.
 
 ### Deliberate crash points
 
-Two manual procedures need the process to die at an exact moment that cannot
-be hand-timed: between `sendMessage` landing and the result being recorded,
-and between the claim commit and the outcome commit.
+Four manual procedures need the process to die at an exact moment that cannot
+be hand-timed:
 
-`WISER_FAULT_INJECTION` provides both, as `crash_after_send` and
-`crash_before_commit`. They call `os._exit`, which skips every cleanup path,
+| Point | Window |
+| :---- | :---- |
+| `crash_after_send` | Between `sendMessage` landing and the result being recorded |
+| `crash_before_commit` | Between the claim commit and the outcome commit |
+| `crash_mid_step` | Between a model call returning and the step committing, which is the window the separately committed spend row creates |
+| `crash_after_markdown` | Between the course file being written and the commit, which is the window ADR 0010's write ordering creates |
+
+The last two prove something the first two cannot. `crash_before_commit`
+cannot reach the spend ledger, because the ledger commits on its own, and it
+cannot reach the file, because the file is written later in the step.
+
+`WISER_FAULT_INJECTION` provides all four. They call `os._exit`, which skips every cleanup path,
 so they stand in for SIGKILL rather than for a graceful shutdown. The default
 is off, an armed process logs a CRITICAL line at startup, and `.env.example`
 keeps the line commented out.
@@ -382,13 +534,43 @@ neither configured.
   Alert failures are logged and surfaced on the health endpoint; they never
   crash a caller or block a run.
 
-### What Phase 2 inherits
+### A correction to what this document said about the handler
 
-- A schema it can query directly, with the cost columns already present.
-- A channel adapter interface, so WhatsApp is a new implementation rather
-  than a rewrite.
-- A worker whose handler is a pure function of the claimed batch. Replacing
-  `worker/handler.py` with a LangGraph agent changes nothing about the
-  transaction boundaries around it.
-- An event taxonomy that already carries the properties Phase 2's cost
-  dashboard needs.
+Until 2026-11-20 this section claimed that the worker's handler is a pure
+function of the claimed batch, and that replacing it with a LangGraph agent
+would change nothing about the transaction boundaries around it. The first
+half is no longer true and the second half was always a half-truth.
+
+`Handler.handle` is now async and performs network I/O: model calls and page
+retrievals happen inside a run. **The transaction boundaries did not move.**
+The outbox write, the timer write, the domain writes, the event completion and
+the run record still commit as one transaction, exactly as Phase 1's M8
+required. What changed is what sits between them, and the three mechanisms
+that keep it safe are worth naming because the old claim implied none of them
+were needed:
+
+1. The handler still describes durable changes rather than performing them.
+   `RunOutcome.writes` is applied by the worker inside its own transaction, so
+   no write can escape the boundary.
+2. Vendor failures never leave the handler, so a provider outage cannot
+   consume the event's attempt budget.
+3. One bounded step per run, with a deadline, so the advisory lock is never
+   held across an unbounded wait.
+
+A handler built with no planner behaves exactly as Phase 1's did, and a
+characterisation suite written against the synchronous version asserts that
+the five Phase 1 behaviours are byte-identical after the conversion.
+
+### What Phase 3 inherits
+
+- A step machine that already spreads slow work across runs, which is what a
+  grading or quiz flow will need.
+- A read list whose text is stored, so a quiz can be written from the content
+  that was verified rather than from a model's memory of it.
+- A gateway with per-task model configuration and a ledger, so a new task is a
+  new slot and an environment variable.
+- LangGraph in the dependency tree and in use, with the durability question
+  already settled: the Postgres record is authoritative and no framework state
+  outlives a step.
+- A markdown course file on a backed-up volume, which is where the Phase 3
+  memory layer puts the narrative it accumulates.
