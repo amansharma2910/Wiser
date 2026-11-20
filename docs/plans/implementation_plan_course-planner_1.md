@@ -2,11 +2,11 @@
 type: implementation_plan
 feature: course-planner
 version: 1
-status: approved
+status: superseded
 unplanned: false
 linear_issue: null
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-21
 ---
 
 # Implementation Plan: Course Planner

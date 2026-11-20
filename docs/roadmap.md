@@ -25,7 +25,7 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 
 - [ ] event-backbone: Durable event inbox, timers, outbox, Telegram channel adapter with both transports, and deployment (plan: v4, status: approved)
 - [ ] model-gateway: OpenRouter client with per-task model configuration, Claude as default (plan: v1, status: approved)
-- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, and approval gate (plan: v1, status: approved)
+- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, approval gate, and active days per week (plan: v2, status: draft)
 - [ ] material-researcher: Exa search adapter with fetch-and-relevance link verification before a link reaches the read list (plan: v1, status: approved)
 - [ ] session-engine: Lesson and reading delivery at each scheduled check-in (plan: none, status: not_started)
 - [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats with rubric grading and spaced repetition (plan: none, status: not_started)
@@ -92,10 +92,13 @@ the four steps that gate the flip.
 
 ### Implementation state of Phase 2
 
-The three checkboxes stay unticked and the statuses stay `approved` for the
-same reason event-backbone's does: the definition of done requires a plan
-status of `shipped`, and release-mode owns that flip. This section records
-what is actually built.
+The three checkboxes stay unticked for the same reason event-backbone's does:
+the definition of done requires a plan status of `shipped`, and release-mode
+owns that flip. model-gateway and material-researcher stay `approved`.
+course-planner moved to plan v2, `draft`, on 2026-11-21 when active days per
+week was added as a scope change; everything below describes v1, which is
+built, and none of v2 is built yet. This section records what is actually
+built.
 
 | Item | State |
 | :---- | :---- |
@@ -246,6 +249,15 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 11. **Fix restates-concept-wipes-intake.** Found during the minutes analysis:
     "No, about an hour" at the minutes question clears every intake answer.
     Needs its own impact analysis before a fix plan.
+12. **Course-planner v2: active days per week.** Interviewed 2026-11-21;
+    docs/plans/implementation_plan_course-planner_2.md is `draft` and v1 is
+    `superseded`. It captures days per week from intake replies with no new
+    question (default 7), derives calendar length as study days x 7 / days,
+    measures the three-week warning in calendar time, and converts weekly
+    totals in the minutes answer. Phase 2 ships with v2, decided 2026-11-21,
+    so this now sits ahead of item 8's release. Next is architecture-mode,
+    which owns open questions 1 and 3 (detection in short replies, and what
+    `estimated_days` means once calendar and study days differ).
 
 ## Architecture Decisions
 
@@ -263,6 +275,10 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
 
 ## Changelog
+
+- 2026-11-21: Course-planner scope change. Plan v2 adds active days per week
+  and supersedes v1, which remains the description of what is built. Plan
+  status is `draft`; nothing of v2 is implemented. Phase 2 ships with v2.
 
 - 2026-11-21: Fix minutes-natural-language applied, verification pending a
   live-bot check. Intake refused "1 hour a day" because the minutes answer was
