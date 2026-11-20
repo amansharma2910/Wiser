@@ -15,23 +15,43 @@ import argparse
 import asyncio
 import json
 import sys
-from datetime import timedelta
+import uuid
+from datetime import UTC, datetime, timedelta
 
 from wiser.factories import build_channel
 from wiser.ingest import Ingestor
 from wiser.logging import configure_logging, get_logger
-from wiser.models import Transport
-from wiser.repository import count_pending_timers, health_counts, insert_timer
+from wiser.models import EventKind, NormalisedUpdate, ResearchUsage, Transport
+from wiser.repository import (
+    count_pending_timers,
+    health_counts,
+    insert_telegram_event,
+    insert_timer,
+    live_course,
+    open_planner_session,
+    scope_spend,
+    spend_by_day,
+    spend_by_scope,
+)
 from wiser.runtime import build_runtime
 from wiser.transport.drain import WebhookDrain
 from wiser.transport.polling import PollingTransport
 from wiser.verify import LiveVerifier, render
+from wiser.worker.handler import Handler
+from wiser.worker.service import Worker
 
 log = get_logger(__name__)
 
 
-async def _with_runtime(fn):
-    runtime = await build_runtime()
+async def _with_runtime(fn, *, planner: bool = False):
+    """Most operator commands have no use for a planner.
+
+    Building one can refuse to start, by ADR 0008 in production with no model
+    key and by ADR 0010 with an unwritable course directory. Neither should
+    stop an operator reading the inbox depth, so the planner is opt in here
+    and opt out nowhere else.
+    """
+    runtime = await build_runtime(planner=planner)
     try:
         return await fn(runtime)
     finally:
@@ -282,6 +302,198 @@ async def cmd_delete_webhook(args: argparse.Namespace) -> int:
     return await _with_runtime(run)
 
 
+async def cmd_spend(args: argparse.Namespace) -> int:
+    """S4 of the model gateway plan. Cost without SQL."""
+
+    async def run(runtime):
+        async with runtime.db.acquire() as conn:
+            days = await spend_by_day(conn, now=runtime.clock.now(), days=args.days)
+            scopes = await spend_by_scope(conn)
+        report = {
+            "by_day": [
+                {
+                    "day": row["day"].date().isoformat(),
+                    "calls": row["calls"],
+                    "tokens_in": row["tokens_in"],
+                    "tokens_out": row["tokens_out"],
+                    "cost_usd": float(row["cost_usd"] or 0),
+                    "unpriced_calls": row["unpriced"],
+                }
+                for row in days
+            ],
+            "by_scope": [
+                {
+                    "budget_scope": row["budget_scope"],
+                    "course_id": row["course_id"],
+                    "calls": row["calls"],
+                    "cost_usd": float(row["cost_usd"] or 0),
+                    "unpriced_calls": row["unpriced"],
+                }
+                for row in scopes
+            ],
+        }
+        report["note"] = (
+            "unpriced_calls are calls the provider reported no cost for and the local "
+            "price table could not price. They are excluded from the totals, which "
+            "therefore understate rather than invent."
+        )
+        print(json.dumps(report, indent=2))
+        return 0
+
+    return await _with_runtime(run)
+
+
+async def cmd_research(args: argparse.Namespace) -> int:
+    """S4 of the material researcher plan. Tune queries and bands without Telegram."""
+
+    async def run(runtime):
+        researcher = runtime.planner.researcher
+        usage = ResearchUsage()
+        outcome = await researcher.research_topic(
+            course_id="cli",
+            budget_scope=f"cli-{uuid.uuid4().hex[:8]}",
+            topic_index=1,
+            topic_title=args.topic or args.concept,
+            concept=args.concept,
+            level=args.level,
+            goal=args.goal,
+            usage=usage,
+            seen=set(),
+            domain_counts={},
+        )
+        print(
+            json.dumps(
+                {
+                    "adapter": researcher.adapter_name,
+                    "bands": {
+                        "accept_margin": runtime.settings.relevance_accept_margin,
+                        "reject_margin": runtime.settings.relevance_reject_margin,
+                        "floor": runtime.settings.relevance_floor,
+                    },
+                    "usage": {
+                        "searches": usage.searches,
+                        "retrievals": usage.retrievals,
+                        "judgements": usage.judgements,
+                    },
+                    "unsourced_reason": outcome.unsourced_reason,
+                    "items": [
+                        {
+                            "url": item.url,
+                            "title": item.title,
+                            "score": item.score,
+                            "score_relative": item.score_relative,
+                            "decision": str(item.decision),
+                            "judge": str(item.judge),
+                            "reason": item.reason,
+                            "extract_chars": len(item.extract or ""),
+                            "truncated": item.extract_truncated,
+                        }
+                        for item in outcome.items
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    return await _with_runtime(run, planner=True)
+
+
+async def cmd_plan_course(args: argparse.Namespace) -> int:
+    """S4 of the course planner plan. A whole course, no Telegram.
+
+    This drives the real worker against the real database, so what it
+    exercises is the step machine rather than a parallel implementation of
+    it. The only things it stands in for are the person and the channel.
+    """
+
+    async def run(runtime):
+        settings = runtime.settings.model_copy(update={"debounce_seconds": 0})
+        worker = Worker(
+            runtime.db,
+            settings=settings,
+            clock=runtime.clock,
+            telemetry=runtime.telemetry,
+            alerter=runtime.alerter,
+            handler=Handler(runtime.planner).handle,
+        )
+        chat_id = args.chat_id
+        update_id = int(datetime.now(UTC).timestamp())
+        answers = [args.concept, args.level, args.goal, str(args.minutes)]
+        if args.oversize_path:
+            answers.append(args.oversize_path)
+        answers.append("/approve")
+        sent = 0
+
+        async def inject(text: str) -> None:
+            nonlocal update_id
+            update_id += 1
+            async with runtime.db.transaction() as conn:
+                await insert_telegram_event(
+                    conn,
+                    NormalisedUpdate(
+                        update_id=update_id,
+                        chat_id=chat_id,
+                        sender_id=chat_id,
+                        kind=EventKind.TEXT,
+                        text=text,
+                        raw={"update_id": update_id},
+                    ),
+                    correlation_id=f"cli-{update_id}",
+                    now=runtime.clock.now(),
+                )
+
+        await inject("/setup")
+        for _cycle in range(args.max_cycles):
+            await worker.run_once()
+            async with runtime.db.acquire() as conn:
+                rows = await conn.fetch(
+                    "select id, body from outbox where id > $1 order by id", sent
+                )
+                session = await open_planner_session(conn)
+            for row in rows:
+                print(f"\n--- wiser ---\n{row['body']}")
+                sent = max(sent, row["id"])
+            if session is None:
+                break
+            if session.status.value in {"approved", "abandoned", "expired", "failed"}:
+                break
+            waiting = session.step.value in {
+                "collect_intake",
+                "await_length_choice",
+                "await_approval",
+            }
+            if waiting and answers:
+                reply = answers.pop(0)
+                print(f"\n--- you ---\n{reply}")
+                await inject(reply)
+            elif waiting:
+                print("\nwaiting on a reply the harness does not have; stopping")
+                break
+        else:
+            print("\nreached the cycle limit without finishing")
+
+        async with runtime.db.acquire() as conn:
+            course = await live_course(conn)
+            spend = await scope_spend(conn, course.budget_scope) if course else None
+        print(
+            "\n"
+            + json.dumps(
+                {
+                    "course_id": course.id if course else None,
+                    "status": str(course.status) if course else None,
+                    "markdown_path": course.markdown_path if course else None,
+                    "estimated_days": course.estimated_days if course else None,
+                    "spend_usd": float(spend) if spend is not None else None,
+                },
+                indent=2,
+            )
+        )
+        return 0 if course else 1
+
+    return await _with_runtime(run, planner=True)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from wiser.run import main as run_main
 
@@ -320,6 +532,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("webhook-info", help="inbound transport health")
 
+    spend = sub.add_parser("spend", help="model spend by day and by course")
+    spend.add_argument("--days", type=int, default=30)
+
+    research = sub.add_parser("research", help="run one research pass and print the read list")
+    research.add_argument("--concept", required=True)
+    research.add_argument("--topic", default=None, help="defaults to the concept")
+    research.add_argument("--level", default="beginner")
+    research.add_argument("--goal", default="understand the basics")
+
+    plan = sub.add_parser("plan-course", help="plan a course end to end without Telegram")
+    plan.add_argument("--concept", required=True)
+    plan.add_argument("--level", default="beginner")
+    plan.add_argument("--goal", default="understand the basics")
+    plan.add_argument("--minutes", type=int, default=20)
+    plan.add_argument(
+        "--oversize-path",
+        default=None,
+        choices=["narrow", "split", "proceed"],
+        help="the answer to give if the length warning appears",
+    )
+    plan.add_argument("--chat-id", type=int, default=0, help="the chat replies are addressed to")
+    plan.add_argument("--max-cycles", type=int, default=60)
+
     set_hook = sub.add_parser("set-webhook", help="register the webhook")
     set_hook.add_argument("--url", default=None)
 
@@ -342,6 +577,9 @@ _ASYNC_COMMANDS = {
     "webhook-info": cmd_webhook_info,
     "set-webhook": cmd_set_webhook,
     "delete-webhook": cmd_delete_webhook,
+    "spend": cmd_spend,
+    "research": cmd_research,
+    "plan-course": cmd_plan_course,
 }
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from wiser.runtime import Runtime, run_until_signalled
+from wiser.worker.handler import Handler
 from wiser.worker.service import Worker
 
 
@@ -13,6 +14,7 @@ async def main(runtime: Runtime) -> None:
         clock=runtime.clock,
         telemetry=runtime.telemetry,
         alerter=runtime.alerter,
+        handler=Handler(runtime.planner).handle,
     )
     await worker.run_forever()
 

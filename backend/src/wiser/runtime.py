@@ -26,10 +26,14 @@ from wiser.factories import (
     build_alert_sender,
     build_clock,
     build_database,
+    build_planner,
     build_telemetry,
 )
 from wiser.faults import warn_if_configured
+from wiser.gateway.service import ModelGateway
 from wiser.logging import configure_logging, get_logger
+from wiser.planner.service import Planner
+from wiser.research.base import SearchAdapter
 from wiser.telemetry.base import Telemetry
 
 log = get_logger(__name__)
@@ -43,14 +47,26 @@ class Runtime:
     telemetry: Telemetry
     alert_sender: AlertSender
     alerter: Alerter
+    # Phase 2. Built here rather than in each entrypoint so the four
+    # entrypoints stay thin, and None when an entrypoint asked for no planner
+    # because it has no use for one.
+    planner: Planner | None = None
+    gateway: ModelGateway | None = None
+    search: SearchAdapter | None = None
 
     async def aclose(self) -> None:
+        if self.gateway is not None:
+            await self.gateway.close()
+        if self.search is not None:
+            await self.search.close()
         await self.telemetry.close()
         await self.alert_sender.close()
         await self.db.close()
 
 
-async def build_runtime(settings: Settings | None = None, *, connect: bool = True) -> Runtime:
+async def build_runtime(
+    settings: Settings | None = None, *, connect: bool = True, planner: bool = True
+) -> Runtime:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
     warn_if_configured(settings.fault_injection)
@@ -74,7 +90,7 @@ async def build_runtime(settings: Settings | None = None, *, connect: bool = Tru
     await telemetry.start()
     alert_sender = build_alert_sender(settings)
     alerter = Alerter(alert_sender, telemetry=telemetry, db=db, clock=clock)
-    return Runtime(
+    runtime = Runtime(
         settings=settings,
         clock=clock,
         db=db,
@@ -82,6 +98,15 @@ async def build_runtime(settings: Settings | None = None, *, connect: bool = Tru
         alert_sender=alert_sender,
         alerter=alerter,
     )
+    if planner:
+        # ADR 0008 can refuse to start here, and ADR 0010's writability check
+        # can too. Both are meant to: a production process with no model key,
+        # or with an unmounted course volume, must fail at startup rather than
+        # at the first course.
+        runtime.planner, runtime.gateway, runtime.search = build_planner(
+            settings, db=db, clock=clock, telemetry=telemetry, alerter=alerter
+        )
+    return runtime
 
 
 def run_until_signalled(main: Callable[[Runtime], Awaitable[None]], *, name: str) -> None:

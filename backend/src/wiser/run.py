@@ -33,6 +33,7 @@ from wiser.scheduler.service import Scheduler
 from wiser.sender.service import Sender
 from wiser.transport.polling import PollingTransport
 from wiser.transport.switch import configure_transport
+from wiser.worker.handler import Handler
 from wiser.worker.service import Worker
 
 log = get_logger(__name__)
@@ -53,6 +54,9 @@ async def amain() -> None:
         clock=runtime.clock,
         telemetry=runtime.telemetry,
         alerter=runtime.alerter,
+        # The composition root injects the planner, which is what keeps the
+        # worker free of every vendor the planner reaches for.
+        handler=Handler(runtime.planner).handle,
     )
     sender = Sender(
         runtime.db,
@@ -94,6 +98,7 @@ async def amain() -> None:
         adapter=adapter,
         watchdog=watchdog,
         alerter=runtime.alerter,
+        gateway=runtime.gateway,
     )
     config = uvicorn.Config(
         app, host=settings.api_host, port=settings.api_port, log_config=None, access_log=False
@@ -112,6 +117,8 @@ async def amain() -> None:
         extra={
             "transport": str(settings.transport_mode),
             "timezone": settings.timezone,
+            "model": settings.model_default,
+            "course_files": str(settings.course_files_dir),
             "quiet_hours": (
                 f"{settings.quiet_hours_start} to {settings.quiet_hours_end}"
                 if settings.quiet_hours_enabled

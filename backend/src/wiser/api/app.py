@@ -27,10 +27,18 @@ from wiser.channels.base import ChannelAdapter
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
+from wiser.gateway.service import ModelGateway
 from wiser.ingest import Ingestor
 from wiser.logging import get_logger
-from wiser.models import IngestOutcome, Transport
-from wiser.repository import get_state, health_counts, last_successful_run
+from wiser.models import IngestOutcome, SessionStatus, Transport
+from wiser.repository import (
+    get_state,
+    health_counts,
+    last_successful_run,
+    live_course,
+    open_planner_session,
+    scope_spend,
+)
 from wiser.state_keys import WEBHOOK_HEALTH
 
 log = get_logger(__name__)
@@ -45,6 +53,7 @@ def create_app(
     adapter: ChannelAdapter,
     watchdog: Watchdog,
     alerter: Alerter | None = None,
+    gateway: ModelGateway | None = None,
     lifespan_hook: Any = None,
 ) -> FastAPI:
     @asynccontextmanager
@@ -107,6 +116,9 @@ def create_app(
                 counts = await health_counts(conn, now=now)
                 last_run = await last_successful_run(conn)
                 webhook_state = await get_state(conn, WEBHOOK_HEALTH)
+                course = await live_course(conn)
+                session = await open_planner_session(conn)
+                course_spend = await scope_spend(conn, course.budget_scope) if course else None
         except Exception as exc:
             log.exception("health check failed", extra={"error_class": type(exc).__name__})
             return JSONResponse(
@@ -156,11 +168,36 @@ def create_app(
             "alerting": {"last_error": alerter.last_error if alerter else None},
         }
 
+        # S1 of the model gateway plan, and MG-AC-6 and MG-AC-12 both read
+        # from here. No concept, goal or syllabus text appears: this is an
+        # operational view, and PRD 7.1 applies to it as much as to the log.
+        if gateway is not None:
+            body["model"] = {
+                "client": gateway.client_name,
+                "default_model": settings.model_default,
+                "overrides": sorted(settings.model_overrides),
+                "spend_today_usd": float(await gateway.spend_today(now)),
+                "daily_threshold_usd": float(settings.daily_spend_alert_usd),
+                "course_ceiling_usd": float(settings.course_spend_ceiling_usd),
+            }
+        body["course"] = {
+            "id": course.id if course else None,
+            "status": str(course.status) if course else None,
+            "spend_usd": float(course_spend) if course_spend is not None else None,
+            "session_id": session.id if session else None,
+            "session_status": str(session.status) if session else None,
+            "planner_step": str(session.step) if session else None,
+            "paused_reason": session.paused_reason if session else None,
+        }
+
         degraded = (
             scheduler.stalled
             or counts["dead_events"] > 0
             or counts["dead_messages"] > 0
             or (webhook_state or {}).get("healthy") is False
+            # A course paused on its ceiling is waiting on a person, and it
+            # is invisible anywhere else an operator looks.
+            or (session is not None and session.status is SessionStatus.PAUSED)
         )
         if degraded:
             body["status"] = "degraded"

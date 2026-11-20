@@ -5,21 +5,44 @@ play. Keeping it separate from the four modules is what lets the M13 contract
 in pyproject.toml forbid the processing core from importing the vendor at all:
 a module entrypoint calls in here, gets a port back, and injects it.
 
-Every adapter degrades to a safe no-op when its credential is absent, so the
-system runs end to end on a laptop with nothing but a bot token.
+Every Phase 1 adapter degrades to a safe no-op when its credential is absent,
+so the system runs end to end on a laptop with nothing but a bot token.
+
+**The two Phase 2 vendors do not follow that rule, and ADR 0008 chose the
+difference deliberately.** A missing model or search credential fails closed
+in production and falls back to a fake in development, keyed off the existing
+``environment`` setting. The others degrade to something honest: a fake
+channel sends nothing and a null telemetry sink records nothing. A fake model
+produces plausible content that a user would act on, and a fake search
+produces links that do not exist, which is a different category of wrong.
+
+Exa has no ADR of its own on this point. It is given the same treatment as the
+model gateway for the same reason, and that reading is recorded here rather
+than left to be inferred.
 """
 
 from __future__ import annotations
 
 from wiser.alerts.base import AlertSender, NullAlertSender
 from wiser.alerts.resend import ResendAlertSender
+from wiser.alerts.service import Alerter
 from wiser.channels.base import ChannelAdapter
 from wiser.channels.fake import FakeChannelAdapter
 from wiser.channels.telegram import TelegramAdapter
 from wiser.clock import Clock, SystemClock
 from wiser.config import Settings
 from wiser.db import Database
+from wiser.gateway.base import ModelClient
+from wiser.gateway.fake import FakeModelClient
+from wiser.gateway.openrouter import OpenRouterClient
+from wiser.gateway.service import ModelGateway
 from wiser.logging import get_logger
+from wiser.planner.files import CourseFiles
+from wiser.planner.service import Planner
+from wiser.research.base import SearchAdapter
+from wiser.research.exa import ExaAdapter
+from wiser.research.fake import FakeSearchAdapter
+from wiser.research.service import Researcher
 from wiser.telemetry.base import NullTelemetry, Telemetry
 from wiser.telemetry.posthog import PostHogTelemetry
 
@@ -68,3 +91,93 @@ def build_channel(settings: Settings) -> ChannelAdapter:
         log.warning("no bot token configured; using the fake channel adapter")
         return FakeChannelAdapter()
     return TelegramAdapter(settings.telegram_bot_token, api_base=settings.telegram_api_base)
+
+
+# --------------------------------------------------------------- Phase 2
+
+
+def build_model_client(settings: Settings) -> ModelClient:
+    """ADR 0008 option D. Fail closed in production, fake in development."""
+    if settings.openrouter_api_key:
+        return OpenRouterClient(
+            settings.openrouter_api_key,
+            base_url=settings.openrouter_base_url,
+            timeout=settings.model_timeout_seconds,
+        )
+    if settings.is_production:
+        raise RuntimeError(
+            "WISER_OPENROUTER_API_KEY is not set and the environment is production. "
+            "Refusing to start: a fake model would produce a plausible syllabus that "
+            "a user would act on."
+        )
+    log.critical(
+        "NO OPENROUTER KEY CONFIGURED. Model calls use the fake client and return "
+        "synthesised content. This must never happen in production.",
+    )
+    return FakeModelClient()
+
+
+def build_search_adapter(settings: Settings) -> SearchAdapter:
+    """Same treatment as the gateway, for the same reason: a fabricated link
+    is content a user would act on."""
+    if settings.exa_api_key:
+        return ExaAdapter(
+            settings.exa_api_key,
+            base_url=settings.exa_base_url,
+            timeout=settings.exa_timeout_seconds,
+        )
+    if settings.is_production:
+        raise RuntimeError(
+            "WISER_EXA_API_KEY is not set and the environment is production. "
+            "Refusing to start: a fake search would put links in a read list that "
+            "were never retrieved or checked."
+        )
+    log.critical(
+        "NO EXA KEY CONFIGURED. Research uses the fake adapter and returns "
+        "synthesised results. This must never happen in production.",
+    )
+    return FakeSearchAdapter()
+
+
+def build_course_files(settings: Settings) -> CourseFiles:
+    """ADR 0010. Checked at startup, not at the first course."""
+    files = CourseFiles(settings.course_files_dir)
+    files.ensure_writable()
+    return files
+
+
+def build_planner(
+    settings: Settings,
+    *,
+    db: Database,
+    clock: Clock,
+    telemetry: Telemetry,
+    alerter: Alerter | None = None,
+    model_client: ModelClient | None = None,
+    search_adapter: SearchAdapter | None = None,
+    files: CourseFiles | None = None,
+) -> tuple[Planner, ModelGateway, SearchAdapter]:
+    """Assemble the planner and hand back what has to be closed.
+
+    The gateway and the search adapter are returned alongside it because they
+    own HTTP clients, and the composition root is the only thing with a
+    lifetime long enough to close them.
+    """
+    client = model_client or build_model_client(settings)
+    adapter = search_adapter or build_search_adapter(settings)
+    gateway = ModelGateway(
+        client, db=db, settings=settings, clock=clock, telemetry=telemetry, alerter=alerter
+    )
+    researcher = Researcher(
+        adapter, gateway=gateway, settings=settings, clock=clock, telemetry=telemetry
+    )
+    planner = Planner(
+        db=db,
+        gateway=gateway,
+        researcher=researcher,
+        files=files or build_course_files(settings),
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+    )
+    return planner, gateway, adapter
