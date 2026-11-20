@@ -48,8 +48,42 @@ STRANGER_USER = 999999
 T0 = datetime(2026, 11, 18, 12, 0, 0, tzinfo=UTC)
 
 
+# The one variable the suite reads from the ambient environment. Everything
+# else named WISER_* is stripped before collection; see pytest_configure.
+TEST_DSN = "WISER_TEST_DSN"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Make the suite hermetic against the developer's own shell.
+
+    ``Settings(_env_file=None)`` disables the dotenv file and nothing else:
+    pydantic-settings still reads os.environ, so any exported WISER_ variable
+    silently changes what a test asserts. That is not hypothetical. Operating
+    Wiser locally means exporting WISER_DATABASE_URL and
+    WISER_COURSE_FILES_DIR, and the quiet hours override is exported by
+    anyone testing the send path during the night window. With any of those
+    set, nine tests fail for reasons that have nothing to do with the code
+    under test, and the failure reads as a real defect.
+
+    CI never hit this only because CI exports exactly one variable. A test
+    suite whose result depends on which terminal it was started from is not
+    telling you about the code, so the ambient values are removed here, once,
+    before collection. Tests that mean to exercise environment parsing set
+    their own values with monkeypatch, which applies per test and well after
+    this hook.
+    """
+    leaked = sorted(name for name in os.environ if name.startswith("WISER_") and name != TEST_DSN)
+    for name in leaked:
+        del os.environ[name]
+    if leaked:
+        print(
+            "\nignoring ambient configuration so the suite tests the code "
+            "rather than your shell: " + ", ".join(leaked)
+        )
+
+
 def _dsn() -> str | None:
-    return os.environ.get("WISER_TEST_DSN")
+    return os.environ.get(TEST_DSN)
 
 
 @pytest.fixture(scope="session")

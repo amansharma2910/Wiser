@@ -256,14 +256,35 @@ def test_the_test_database_truncation_list_covers_every_table():
 
 
 def test_the_conftest_truncates_through_the_shared_list():
-    """A fixture that spelled the list out again would drift from it."""
-    import inspect
+    """A fixture that spelled the list out again would drift from it.
 
-    from tests import conftest
+    Read off disk rather than by importing the module: conftest is not an
+    importable package from every working directory, and a test that only
+    passes under one invocation style is a test that will fail in CI.
+    """
+    source = (ROOT / "tests" / "conftest.py").read_text()
 
-    source = inspect.getsource(conftest)
     assert "ALL_TABLES" in source
     assert "truncate events, timers" not in source, "the hard-coded list is back"
+
+
+def test_the_suite_ignores_ambient_configuration():
+    """A test result that depends on the developer's shell is not a result.
+
+    ``Settings(_env_file=None)`` disables the dotenv file and nothing else, so
+    every exported WISER_ variable still reaches every Settings the suite
+    builds. Operating Wiser locally requires exporting several of them, which
+    is how this was found: nine tests failed for reasons unrelated to the code
+    under test. The guard lives in conftest, and this asserts it is still
+    there, because removing it would reintroduce a failure that only some
+    machines can see.
+    """
+    source = (ROOT / "tests" / "conftest.py").read_text()
+
+    assert "def pytest_configure" in source
+    assert 'name.startswith("WISER_")' in source
+    assert "del os.environ[name]" in source
+    assert "WISER_TEST_DSN" in source, "the one variable the suite does read"
 
 
 def test_prompts_are_never_logged_or_emitted():
