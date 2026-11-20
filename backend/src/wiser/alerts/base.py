@@ -29,6 +29,11 @@ class AlertType(StrEnum):
     DEAD_LETTER = "dead_letter"
     CHANNEL_AUTH_FAILED = "channel_auth_failed"
     DATABASE_UNAVAILABLE = "database_unavailable"
+    # Phase 2. A permanent model failure is an operator problem that nothing
+    # else in the system would mention, and the daily spend threshold is a
+    # warning the gateway raises once per local day.
+    MODEL_CALL_FAILED = "model_call_failed"
+    DAILY_SPEND = "daily_spend"
 
 
 @dataclass
