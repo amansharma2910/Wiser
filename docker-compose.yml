@@ -34,6 +34,12 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    # ADR 0010. The markdown course files are the narrative half of course
+    # state, and this service declared no volumes at all before Phase 2, so a
+    # file written here would have disappeared on the next container
+    # recreate rather than merely gone unbacked-up.
+    volumes:
+      - course_files:/var/lib/wiser/courses
     depends_on:
       db:
         condition: service_healthy
@@ -84,6 +90,9 @@ services:
       BACKUP_RETENTION_DAYS: "14"
     volumes:
       - ./backups:/backups
+      # Read only: the backup service copies the course files, it never
+      # writes them.
+      - course_files:/course_files:ro
     depends_on:
       db:
         condition: service_healthy
@@ -94,7 +103,20 @@ services:
           stamp=$$(date -u +%Y%m%dT%H%M%SZ)
           echo "backing up to /backups/wiser-$$stamp.sql.gz"
           pg_dump --clean --if-exists | gzip > "/backups/wiser-$$stamp.sql.gz"
+          # ADR 0010 makes a complete restore two artifacts taken from the
+          # same run, so the pair is stamped identically and a failure in
+          # either one fails the cycle loudly rather than leaving a half
+          # backup that looks complete.
+          echo "archiving course files to /backups/wiser-$$stamp-courses.tar.gz"
+          tar -czf "/backups/wiser-$$stamp-courses.tar.gz" -C /course_files .
+          if [ ! -s "/backups/wiser-$$stamp.sql.gz" ] || \
+             [ ! -s "/backups/wiser-$$stamp-courses.tar.gz" ]; then
+            echo "backup incomplete, removing both artifacts" >&2
+            rm -f "/backups/wiser-$$stamp.sql.gz" "/backups/wiser-$$stamp-courses.tar.gz"
+            exit 1
+          fi
           find /backups -name 'wiser-*.sql.gz' -mtime +$$BACKUP_RETENTION_DAYS -delete
+          find /backups -name 'wiser-*-courses.tar.gz' -mtime +$$BACKUP_RETENTION_DAYS -delete
           sleep 86400
         done
     networks:
@@ -104,6 +126,9 @@ volumes:
   pgdata:
   caddy_data:
   caddy_config:
+  # ADR 0010. Covered by scripts/backup.sh and by the backup service above.
+  # Unlike caddy_data and caddy_config, this holds application state.
+  course_files:
 
 networks:
   internal:

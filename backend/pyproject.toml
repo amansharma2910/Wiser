@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "httpx>=0.28",
+    "langgraph>=0.2",
 ]
 
 [project.scripts]
@@ -105,6 +106,10 @@ source_modules = [
     "wiser.alerts",
     "wiser.transport",
     "wiser.factories",
+    "wiser.backoff",
+    "wiser.gateway",
+    "wiser.research",
+    "wiser.planner",
 ]
 forbidden_modules = [
     "wiser.api",
@@ -130,3 +135,34 @@ source_modules = [
     "wiser.repository",
 ]
 forbidden_modules = ["wiser.channels.telegram"]
+
+# Model gateway M3 and material researcher M1, which are the Phase 2 forms of
+# the same rule. The processing core asks for a port and is handed one; only
+# a composition root (wiser.factories, called from an entrypoint, wiser.run
+# or wiser.cli) names a vendor. ADR 0008 and ADR 0009 each require this
+# contract by name.
+[[tool.importlinter.contracts]]
+name = "M3: the processing core never imports the model vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.planner",
+    "wiser.research.service",
+    "wiser.gateway.service",
+    "wiser.repository",
+]
+forbidden_modules = ["wiser.gateway.openrouter"]
+
+[[tool.importlinter.contracts]]
+name = "M1: the processing core never imports the search vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.planner",
+    "wiser.research.service",
+    "wiser.gateway.service",
+    "wiser.repository",
+]
+forbidden_modules = ["wiser.research.exa"]

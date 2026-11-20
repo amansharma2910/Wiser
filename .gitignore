@@ -104,6 +104,11 @@ caddy_config/
 *.sql.gz
 *.dump
 backups/
+# ADR 0010. The deployment keeps these on a named Docker volume; a local run
+# puts them wherever WISER_COURSE_FILES_DIR points, and neither belongs in
+# git: they hold generated course content, not source.
+courses/
+restore-check-courses/
 
 # ---------------------------------------------------------------------------
 # Logs and local runtime artifacts

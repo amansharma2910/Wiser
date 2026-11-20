@@ -44,6 +44,10 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("telegram bot token", re.compile(r"\d{6,12}:[A-Za-z0-9_-]{30,}")),
     ("resend api key", re.compile(r"\bre_[A-Za-z0-9]{8,}_[A-Za-z0-9]{10,}\b")),
     ("posthog project key", re.compile(r"\bphc_[A-Za-z0-9]{20,}\b")),
+    # ADR 0006's Phase 2 amendment. An OpenRouter key would otherwise be
+    # caught only by the generic quoted-assignment rule below, which is
+    # weaker. Exa keys have no distinctive prefix and still rely on that rule.
+    ("openrouter api key", re.compile(r"\bsk-or-v1-[A-Za-z0-9]{32,}\b")),
     ("aws access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     (
