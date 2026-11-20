@@ -26,8 +26,16 @@ from wiser.channels.telegram import TelegramAdapter
 from wiser.clock import ManualClock
 from wiser.config import Settings, TransportMode
 from wiser.db import Database
+from wiser.gateway.fake import FakeModelClient
+from wiser.gateway.service import ModelGateway
 from wiser.ingest import Ingestor
+from wiser.planner.files import CourseFiles
+from wiser.planner.service import Planner
+from wiser.repository import ALL_TABLES
+from wiser.research.fake import FakeSearchAdapter
+from wiser.research.service import Researcher
 from wiser.telemetry.base import MemoryTelemetry
+from wiser.worker.handler import Handler
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -87,6 +95,15 @@ def settings() -> Settings:
         posthog_api_key="",
         resend_api_key="",
         alert_to_email="",
+        # Phase 2. No credentials, so the factories would build fakes anyway;
+        # the fixtures below inject them explicitly so a test can script them.
+        openrouter_api_key="",
+        exa_api_key="",
+        model_retry_jitter=False,
+        # The schedule is asserted by MG-AC-9, but a test must not actually
+        # wait 2, 8 and 20 seconds to prove it, so the waits are collapsed and
+        # the schedule itself is asserted directly in the unit tests.
+        model_retry_schedule=[0, 0, 0],
     )
 
 
@@ -135,7 +152,10 @@ async def telegram_adapter(bot_api: FakeBotAPI):
 async def db(migrated_database: str):
     database = Database(migrated_database, min_size=2, max_size=12)
     await database.connect()
-    await database.execute("truncate events, timers, outbox, runs, system_state restart identity")
+    # ADR 0007 records that nothing detects an omission here, so the list
+    # lives beside the statements in wiser.repository and a static test
+    # asserts it covers every table in the schema.
+    await database.execute(f"truncate {', '.join(ALL_TABLES)} restart identity cascade")
     try:
         yield database
     finally:
@@ -177,3 +197,72 @@ def voice_update(bot_api: FakeBotAPI):
         return bot_api.voice_update(update_id, sender_id=sender_id, file_id=file_id)
 
     return build
+
+
+# ------------------------------------------------------------- Phase 2
+
+
+@pytest.fixture
+def course_dir(tmp_path: Path) -> Path:
+    """ADR 0010 requires this before any file write is tested.
+
+    Without it a test would write into the developer's real course directory,
+    or into the deployment path, which is worse.
+    """
+    directory = tmp_path / "courses"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def course_files(course_dir: Path) -> CourseFiles:
+    files = CourseFiles(course_dir)
+    files.ensure_writable()
+    return files
+
+
+@pytest.fixture
+def model_client() -> FakeModelClient:
+    return FakeModelClient()
+
+
+@pytest.fixture
+def search_adapter() -> FakeSearchAdapter:
+    return FakeSearchAdapter()
+
+
+@pytest.fixture
+def gateway(model_client, db, settings, clock, telemetry, alerter) -> ModelGateway:
+    return ModelGateway(
+        model_client,
+        db=db,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        alerter=alerter,
+    )
+
+
+@pytest.fixture
+def researcher(search_adapter, gateway, settings, clock, telemetry) -> Researcher:
+    return Researcher(
+        search_adapter, gateway=gateway, settings=settings, clock=clock, telemetry=telemetry
+    )
+
+
+@pytest.fixture
+def planner(db, gateway, researcher, course_files, settings, clock, telemetry) -> Planner:
+    return Planner(
+        db=db,
+        gateway=gateway,
+        researcher=researcher,
+        files=course_files,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+    )
+
+
+@pytest.fixture
+def planning_handler(planner) -> Handler:
+    return Handler(planner)

@@ -1,0 +1,21 @@
+{
+  "id": "gen-1763600002-cdefghijklmnopq",
+  "model": "anthropic/claude-sonnet-5.5",
+  "object": "chat.completion",
+  "created": 1763600002,
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "a completion with no cost reported"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 100,
+    "completion_tokens": 50,
+    "total_tokens": 150
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "gen-1763600001-bcdefghijklmnop",
+  "provider": "Anthropic",
+  "model": "anthropic/claude-sonnet-5.5",
+  "object": "chat.completion",
+  "created": 1763600001,
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"estimated_days\": 14, \"rationale\": \"Twenty minutes a day covers one topic every three days at this level.\", \"topics\": [{\"title\": \"What a lock is\", \"summary\": \"Row locks, table locks, and what Postgres does by default.\", \"subtopics\": [{\"title\": \"Row level locking\"}, {\"title\": \"Lock modes\"}]}, {\"title\": \"Advisory locks\", \"summary\": \"Application controlled locks that Postgres does not enforce for you.\", \"subtopics\": [{\"title\": \"Session scoped locks\"}, {\"title\": \"Transaction scoped locks\"}]}, {\"title\": \"Using them safely\", \"summary\": \"Key choice, lock leaks, and what happens when a connection dies.\", \"subtopics\": [{\"title\": \"Choosing a key\"}, {\"title\": \"Release and cleanup\"}]}], \"narrower_concept\": \"pg_try_advisory_lock in a worker loop\", \"split_sequence\": [\"Postgres locking basics\", \"Advisory locks in production\"]}",
+        "refusal": null
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1024,
+    "completion_tokens": 712,
+    "total_tokens": 1736,
+    "cost": 0.009168
+  }
+}

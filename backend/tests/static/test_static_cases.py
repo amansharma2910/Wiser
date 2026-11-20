@@ -178,3 +178,220 @@ def test_no_log_call_collides_with_a_reserved_record_attribute():
     assert not collisions, "log extras shadow reserved LogRecord attributes: " + ", ".join(
         collisions
     )
+
+
+# --------------------------------------------------- Phase 2 static cases
+
+
+def test_the_processing_core_never_imports_the_model_or_search_vendor():
+    """Model gateway M3 and material researcher M1.
+
+    The same rule as M13 for the channel vendor, and asserted the same way:
+    once by the tool, once by reading the source, because the two can fail
+    independently and a contract nobody reads is a contract nobody keeps.
+    """
+    lint_imports = Path(sys.executable).parent / "lint-imports"
+    result = subprocess.run(
+        [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, f"import contracts broken:\n{result.stdout}\n{result.stderr}"
+    assert "M3: the processing core never imports the model vendor KEPT" in result.stdout
+    assert "M1: the processing core never imports the search vendor KEPT" in result.stdout
+
+
+def test_only_composition_roots_build_a_concrete_vendor_client():
+    """The readable second opinion, independent of the tool.
+
+    ``wiser.factories`` is the composition root and is deliberately absent
+    from this list: constructing the concrete client is its whole job.
+    """
+    import inspect
+
+    from wiser.gateway import service as gateway_service
+    from wiser.planner import service as planner_service
+    from wiser.research import service as research_service
+    from wiser.worker import handler
+    from wiser.worker import service as worker_service
+
+    for module in (
+        gateway_service,
+        research_service,
+        planner_service,
+        handler,
+        worker_service,
+    ):
+        source = inspect.getsource(module)
+        assert "OpenRouterClient" not in source, f"{module.__name__} names the model vendor"
+        assert "ExaAdapter" not in source, f"{module.__name__} names the search vendor"
+        assert "build_model_client" not in source
+        assert "build_search_adapter" not in source
+
+
+def test_the_test_database_truncation_list_covers_every_table():
+    """Course planner static case 24.
+
+    ADR 0007 records that nothing detects an omission here: a Phase 2 table
+    missing from the truncation list leaks rows between integration tests,
+    and the first symptom is a test that passes alone and fails in a suite.
+    The list is parsed out of the migrations rather than read from a running
+    database, so this check needs no Postgres and runs everywhere.
+    """
+    import re
+
+    from wiser.repository import ALL_TABLES
+
+    created: set[str] = set()
+    dropped: set[str] = set()
+    for migration in sorted((ROOT / "migrations" / "versions").glob("*.py")):
+        source = migration.read_text()
+        created |= set(re.findall(r"create table (?:if not exists )?(\w+)", source))
+        dropped |= set(re.findall(r"drop table if exists (\w+)", source))
+    tables = created - (dropped - created)
+
+    missing = tables - set(ALL_TABLES)
+    assert not missing, f"tables missing from ALL_TABLES: {sorted(missing)}"
+    stale = set(ALL_TABLES) - tables
+    assert not stale, f"ALL_TABLES names tables no migration creates: {sorted(stale)}"
+
+
+def test_the_conftest_truncates_through_the_shared_list():
+    """A fixture that spelled the list out again would drift from it."""
+    import inspect
+
+    from tests import conftest
+
+    source = inspect.getsource(conftest)
+    assert "ALL_TABLES" in source
+    assert "truncate events, timers" not in source, "the hard-coded list is back"
+
+
+def test_prompts_are_never_logged_or_emitted():
+    """MG-AC-13, the static half.
+
+    The data half is in the integration suite. This catches the call site
+    that passes a prompt to a logger, which no amount of scrubbing in the
+    telemetry layer would stop from reaching the log.
+    """
+    import ast
+
+    offenders = []
+    for path in sorted((ROOT / "src").rglob("*.py")):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg != "extra" or not isinstance(keyword.value, ast.Dict):
+                    continue
+                for key in keyword.value.keys:
+                    if isinstance(key, ast.Constant) and key.value in {
+                        "prompt",
+                        "completion",
+                        "query",
+                        "syllabus",
+                        "extract",
+                        "concept",
+                        "goal",
+                    }:
+                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: {key.value}")
+
+    assert not offenders, "content reaches a log extra: " + ", ".join(offenders)
+
+
+def test_no_em_dash_appears_in_the_source():
+    """A house rule from CLAUDE.md, and the one most easily broken by a
+    model writing user-facing copy."""
+    offenders = []
+    for root in (ROOT / "src", ROOT / "migrations"):
+        for path in sorted(root.rglob("*.py")):
+            for number, line in enumerate(path.read_text().splitlines(), start=1):
+                if "—" in line:
+                    offenders.append(f"{path.relative_to(ROOT)}:{number}")
+
+    assert not offenders, "em dashes found: " + ", ".join(offenders)
+
+
+def test_the_course_volume_is_declared_and_gitignored():
+    """ADR 0010. The app service declared no volumes before Phase 2, so a
+    course file would have vanished on the next container recreate."""
+    compose = (REPO_ROOT / "docker-compose.yml").read_text()
+
+    assert "course_files:/var/lib/wiser/courses" in compose
+    assert "\ncolumes:" not in compose
+    assert "course_files:" in compose.split("volumes:")[-1]
+
+    result = subprocess.run(
+        ["git", "check-ignore", "-v", "courses/"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, "course files must not be committable"
+
+
+def test_the_backup_covers_both_artifacts():
+    """ADR 0010 retired the claim that a pg_dump restore recovers everything,
+    so a backup script that only dumps the database is now a half backup that
+    looks complete."""
+    backup = (ROOT / "scripts" / "backup.sh").read_text()
+    restore = (ROOT / "scripts" / "restore.sh").read_text()
+
+    assert "courses.tar.gz" in backup
+    assert "pg_dump" in backup
+    assert 'rm -f "$target" "$courses"' in backup, "a half backup must not survive"
+    assert "courses.tar.gz" in restore
+    assert "refusing to extract over" in restore
+
+
+def test_the_env_example_documents_every_phase_two_setting():
+    """The acceptance criteria assert configured values, so a setting with no
+    documented default is a value nobody can find to change."""
+    from wiser.config import Settings
+
+    example = (REPO_ROOT / ".env.example").read_text()
+    phase_two = {
+        "openrouter_api_key",
+        "model_default",
+        "model_overrides",
+        "model_timeout_seconds",
+        "model_retry_schedule",
+        "model_schema_reask_budget",
+        "course_spend_ceiling_usd",
+        "daily_spend_alert_usd",
+        "exa_api_key",
+        "research_searches_per_topic",
+        "research_searches_per_course",
+        "research_retrievals_per_course",
+        "research_judgements_per_course",
+        "relevance_accept_margin",
+        "relevance_reject_margin",
+        "relevance_floor",
+        "research_retry_schedule",
+        "domain_cap_per_course",
+        "extract_max_chars",
+        "planner_step_budget_seconds",
+        "planner_step_max_attempts",
+        "syllabus_revision_cap",
+        "draft_expiry_hours",
+        "draft_reminder_hours",
+        "course_length_warning_days",
+        "course_files_dir",
+    }
+    assert phase_two <= set(Settings.model_fields), "a setting was renamed"
+
+    missing = [name for name in sorted(phase_two) if f"WISER_{name.upper()}=" not in example]
+    assert not missing, f".env.example does not document: {missing}"
+
+
+def test_the_new_fault_points_are_documented_and_off_by_default():
+    from wiser.config import Settings
+    from wiser.faults import FaultPoint, armed
+
+    example = (REPO_ROOT / ".env.example").read_text()
+
+    assert Settings(_env_file=None).fault_injection == ""
+    for point in (FaultPoint.CRASH_MID_STEP, FaultPoint.CRASH_AFTER_MARKDOWN):
+        assert point.value in example
+        assert not armed("", point)

@@ -1,0 +1,10 @@
+{
+  "error": {
+    "message": "anthropic/claude-sonnet-99 is not a valid model ID",
+    "code": 400,
+    "metadata": {
+      "provider_name": null
+    }
+  },
+  "user_id": "user_abc"
+}

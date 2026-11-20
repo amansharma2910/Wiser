@@ -1,0 +1,22 @@
+{
+  "requestId": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "results": [
+    {
+      "id": "https://www.postgresql.org/docs/current/explicit-locking.html",
+      "url": "https://www.postgresql.org/docs/current/explicit-locking.html",
+      "title": "PostgreSQL: Documentation: Explicit Locking",
+      "publishedDate": "2026-02-10T00:00:00.000Z",
+      "text": "13.3. Explicit Locking. PostgreSQL provides various lock modes to control concurrent access to data in tables. Advisory locks are useful for locking strategies that are an awkward fit for the MVCC model."
+    },
+    {
+      "id": "https://paywalled.example.com/article",
+      "url": "https://paywalled.example.com/article",
+      "title": "Subscribe to continue",
+      "publishedDate": null,
+      "text": ""
+    }
+  ],
+  "costDollars": {
+    "total": 0.001
+  }
+}

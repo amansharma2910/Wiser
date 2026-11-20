@@ -1,0 +1,36 @@
+{
+  "requestId": "f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+  "resolvedSearchType": "neural",
+  "results": [
+    {
+      "id": "https://www.postgresql.org/docs/current/explicit-locking.html",
+      "title": "PostgreSQL: Documentation: Explicit Locking",
+      "url": "https://www.postgresql.org/docs/current/explicit-locking.html",
+      "publishedDate": "2026-02-10T00:00:00.000Z",
+      "author": null,
+      "score": 0.8742,
+      "text": "PostgreSQL provides various lock modes to control concurrent access to data in tables. Advisory locks provide a means for creating locks that have application defined meanings."
+    },
+    {
+      "id": "https://example.dev/blog/advisory-locks",
+      "title": "Advisory locks in practice",
+      "url": "https://example.dev/blog/advisory-locks?utm_source=newsletter",
+      "publishedDate": "2025-11-02T00:00:00.000Z",
+      "author": "A Writer",
+      "score": 0.7311,
+      "text": "A worked example of using pg_try_advisory_lock to keep one worker running at a time."
+    },
+    {
+      "id": "https://shop.example.com/postgres-mug",
+      "title": "Postgres mug",
+      "url": "https://shop.example.com/postgres-mug",
+      "publishedDate": null,
+      "author": null,
+      "score": 0.2104,
+      "text": "Buy a mug."
+    }
+  ],
+  "costDollars": {
+    "total": 0.005
+  }
+}
