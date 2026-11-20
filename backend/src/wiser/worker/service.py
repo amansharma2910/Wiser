@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
 
 from wiser.alerts.base import AlertType
 from wiser.alerts.service import Alerter
+from wiser.backoff import backoff_delay
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
@@ -39,6 +42,7 @@ from wiser.models import (
     RunStatus,
 )
 from wiser.repository import (
+    apply_domain_write,
     claim_batch,
     complete_events,
     count_reclaimable,
@@ -50,12 +54,32 @@ from wiser.repository import (
     newest_pending_created_at,
     next_held_slot,
     release_events,
+    run_spend,
     start_run,
 )
 from wiser.telemetry.base import Event, Telemetry
-from wiser.worker.handler import handle
+from wiser.worker.handler import Handler
 
 log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class RunSpend:
+    """What one run cost, for the ``runs`` columns and the run_completed event."""
+
+    model: str | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: Decimal | None = None
+
+    @property
+    def telemetry(self) -> dict[str, object]:
+        return {
+            "model": self.model,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+            "cost_usd": float(self.cost_usd) if self.cost_usd is not None else None,
+        }
 
 
 class Worker:
@@ -67,14 +91,17 @@ class Worker:
         clock: Clock,
         telemetry: Telemetry,
         alerter: Alerter | None = None,
-        handler=handle,
+        handler=None,
     ) -> None:
         self._db = db
         self._settings = settings
         self._clock = clock
         self._telemetry = telemetry
         self._alerter = alerter
-        self._handler = handler
+        # A handler with no planner is the Phase 1 behaviour, which is what
+        # lets a worker be constructed with no vendor credential at all. The
+        # composition roots inject one that has a planner.
+        self._handler = handler or Handler().handle
         self._stopping = asyncio.Event()
 
     # ------------------------------------------------------------ the loop
@@ -176,7 +203,12 @@ class Worker:
         started_at: datetime,
     ) -> uuid.UUID | None:
         try:
-            outcome = self._handler(events, clock=self._clock)
+            outcome = await self._handler(
+                events,
+                clock=self._clock,
+                run_id=run_id,
+                correlation_id=correlation_id,
+            )
         except Exception as exc:  # noqa: BLE001  a handler fault must not lose the batch
             await self._fail_run(run_id, events, exc, started_at)
             return None
@@ -186,7 +218,7 @@ class Worker:
         crash_if_armed(self._settings.fault_injection, FaultPoint.CRASH_BEFORE_COMMIT)
 
         try:
-            queued, timers_set, pending_emits = await self._commit(
+            queued, timers_set, pending_emits, spend = await self._commit(
                 run_id, events, outcome, correlation_id, started_at
             )
         except Exception as exc:  # noqa: BLE001  commit failures are recoverable
@@ -216,12 +248,10 @@ class Worker:
                 "events_processed": len(events),
                 "messages_queued": queued,
                 "timers_set": timers_set,
-                # Null in Phase 1 by design. The columns and the properties
-                # exist from day one so Phase 2 needs no schema change.
-                "model": None,
-                "tokens_in": None,
-                "tokens_out": None,
-                "cost_usd": None,
+                # Null throughout Phase 1 by design, and real from Phase 2.
+                # The columns and the properties existed from the first
+                # migration, so this phase needed no schema change for them.
+                **spend.telemetry,
             },
         )
         return run_id
@@ -233,8 +263,15 @@ class Worker:
         outcome,
         correlation_id: str,
         started_at: datetime,
-    ) -> tuple[int, int, list[tuple[Event, dict]]]:
-        """M8. One transaction for everything the run produced."""
+    ) -> tuple[int, int, list[tuple[Event, dict]], RunSpend]:
+        """M8. One transaction for everything the run produced.
+
+        ADR 0007 decision 5 adds the third list. Domain writes land here,
+        alongside the outbox write, the timer write, the event completion and
+        the run record, so a planner step either commits whole or not at all.
+        They are applied before the events complete, because a write that
+        fails must fail the run rather than leave the batch marked done.
+        """
         now = self._clock.now()
         quiet_hours = self._settings.quiet_hours
         emits: list[tuple[Event, dict]] = []
@@ -306,7 +343,11 @@ class Worker:
                     )
                 )
 
+            for write in outcome.writes:
+                await apply_domain_write(conn, write, now=now)
+
             await complete_events(conn, [e.id for e in events], now=now)
+            spend = await self._run_spend(conn, run_id)
             await finish_run(
                 conn,
                 run_id=run_id,
@@ -316,8 +357,31 @@ class Worker:
                 events_processed=len(events),
                 messages_queued=queued,
                 timers_set=timers_set,
+                model=spend.model,
+                tokens_in=spend.tokens_in,
+                tokens_out=spend.tokens_out,
+                cost_usd=spend.cost_usd,
             )
-        return queued, timers_set, emits
+        return queued, timers_set, emits, spend
+
+    async def _run_spend(self, conn, run_id: uuid.UUID) -> RunSpend:
+        """What this run spent, read back from the ledger.
+
+        The ledger commits separately, per ADR 0008's amendment, so by the
+        time a run finishes its rows are already there. A run that used two
+        models records 'mixed' rather than picking one, because a single
+        column cannot honestly hold two answers and silently naming one of
+        them would make the unit economics wrong in a way nobody would spot.
+        """
+        row = await run_spend(conn, run_id)
+        if row is None or not row["calls"]:
+            return RunSpend()
+        return RunSpend(
+            model=row["model"] if row["models"] == 1 else "mixed",
+            tokens_in=row["tokens_in"],
+            tokens_out=row["tokens_out"],
+            cost_usd=row["cost_usd"],
+        )
 
     # ------------------------------------------------------------- helpers
 
@@ -394,7 +458,22 @@ class Worker:
         now = self._clock.now()
         try:
             async with self._db.transaction() as conn:
-                await release_events(conn, [e.id for e in events])
+                # ADR 0006 parameter 14. Phase 1 released an event with
+                # nothing holding it back, so the next one second poll
+                # reclaimed it and five failures consumed the attempt budget
+                # in about five seconds. Harmless with a pure handler,
+                # dangerous once a vendor call can sit inside one.
+                attempt = max(events[0].attempts, 1) if events else 1
+                delay = backoff_delay(
+                    attempt,
+                    self._settings.outbox_backoff_schedule,
+                    jitter=self._settings.outbox_backoff_jitter,
+                )
+                await release_events(
+                    conn,
+                    [e.id for e in events],
+                    available_at=now + timedelta(seconds=delay),
+                )
                 await finish_run(
                     conn,
                     run_id=run_id,

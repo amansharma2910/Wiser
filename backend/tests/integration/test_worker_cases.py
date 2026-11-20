@@ -116,13 +116,13 @@ async def test_case11_a_handler_fault_releases_the_batch_without_duplicating(
     """A recoverable fault, as distinct from a crash, is retried cleanly."""
     calls = {"n": 0}
 
-    def flaky(events, *, clock):
+    async def flaky(events, *, clock, run_id=None, correlation_id=None):
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("transient handler fault")
-        from wiser.worker.handler import handle
+        from wiser.worker.handler import Handler
 
-        return handle(events, clock=clock)
+        return await Handler().handle(events, clock=clock)
 
     worker = Worker(
         db,
@@ -139,6 +139,11 @@ async def test_case11_a_handler_fault_releases_the_batch_without_duplicating(
     assert await db.fetchval("select status from events") == "pending"
     assert telemetry.count(Event.RUN_FAILED) == 1
 
+    # ADR 0006 parameter 14. The released event waits out its backoff before
+    # the next poll can reclaim it, which is the behaviour Phase 1 lacked.
+    assert await worker.run_once() is None
+    clock.advance(seconds=settings.outbox_backoff_schedule[0])
+
     assert await worker.run_once() is not None
     assert await db.fetchval("select count(*) from outbox") == 1
 
@@ -148,7 +153,7 @@ async def test_case11_an_event_that_keeps_failing_becomes_a_dead_letter(
 ):
     """C1. A bounded number of attempts, then a dead state and an alert."""
 
-    def always_fails(events, *, clock):
+    async def always_fails(events, *, clock, run_id=None, correlation_id=None):
         raise RuntimeError("permanent handler fault")
 
     worker = Worker(
@@ -162,9 +167,12 @@ async def test_case11_an_event_that_keeps_failing_becomes_a_dead_letter(
     await _ingest(ingestor, normaliser, text_update(6103))
     clock.advance(seconds=settings.debounce_seconds)
 
-    for _ in range(settings.event_max_attempts + 1):
+    for attempt in range(settings.event_max_attempts + 1):
         await worker.run_once()
-        clock.advance(seconds=1)
+        # Each failure pushes the event out by its backoff, so the clock has
+        # to carry past it for the next attempt to be reclaimable at all.
+        schedule = settings.outbox_backoff_schedule
+        clock.advance(seconds=schedule[min(attempt, len(schedule) - 1)] + 1)
 
     assert await db.fetchval("select status from events") == "dead"
     assert telemetry.count(Event.DEAD_LETTER_CREATED) == 1
