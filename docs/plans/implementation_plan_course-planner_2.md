@@ -76,7 +76,7 @@ The single learner, over Telegram, during intake. No new question is asked.
 | ID | Amendment |
 | :---- | :---- |
 | M2 | The course record also holds active days per week. Courses created before this version read as 7. |
-| M3 | A topic's scheduled position is a calendar day, spread proportionally across the calendar length from M19. No specific weekdays are implied: with only a count stored, the plan does not claim which days of the week are study days. |
+| M3 | Clarified on 2026-11-21, when the user resolved the conflict with Phase 3 (ADR 0011 amendment): a topic's `scheduled_day` stays a study-day index, the first study day of the topic, spread across the estimated study days. Calendar dates are derived from it for display, using the calendar length from M19, and are never stored as the topic's position, because the Phase 3 schedule slides. No specific weekdays are implied: with only a count stored, the plan does not claim which days of the week are study days. As first written, the position was a calendar day. |
 | M4 | The course markdown states active days per week next to the daily time. |
 | M5 | The length check measures calendar time from M19, not study days. The three-week threshold and the narrow, split and proceed paths are unchanged. The same estimate can therefore warn at 5 days a week and not at 7, which is intended: the warning is about how long the learner will be at it. |
 | M6 | The syllabus summary states active days per week next to the daily time, and its end date and weeks figure come from M19. |
@@ -131,8 +131,9 @@ Each item is a test that must pass, in addition to v1's eleven.
 1. "1 hour a day. No days off" stores 60 minutes and 7 active days.
 2. "1 hour a day, weekdays only" stores 60 minutes and 5 active days, and a
    14 study day estimate produces a 20 calendar day course: an end date 19
-   days after the start date, topic start days spread across 20 days, and a
-   summary stating "5 days a week".
+   days after the start date, topic start days stored as study-day indexes
+   across the 14 study days and displayed as dates across 20 calendar days
+   (M3 as clarified on 2026-11-21), and a summary stating "5 days a week".
 3. A learner who never mentions days gets 7, and the end date, topic schedule
    and length warning are identical to v1 for the same estimate.
 4. "5 hours a week, weekdays" stores 60 minutes and 5 days. "5 hours a week"
