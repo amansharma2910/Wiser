@@ -49,6 +49,8 @@ One line per fix plan in docs/fixes/, in the same parseable shape, with `fix_pla
 - [ ] telegram-plan-markdown: Send the syllabus and length warning as plain text, since Telegram showed the raw Markdown symbols, related to course-planner (fix_plan: telegram-plan-markdown, severity: medium, status: applied)
 - [x] restates-concept-wipes-intake: No reply to an intake question clears intake any more; a changed concept goes through /setup, which clears only the answers given for the old one, related to course-planner (fix_plan: restates-concept-wipes-intake, severity: high, status: verified)
 
+- [x] course-dates-anchored-at-planning-start: Course dates are set the day after approval in local time, and the first check-in reads them, so a late approval no longer makes session 1 late, related to session-engine (fix_plan: course-dates-anchored-at-planning-start, severity: high, status: verified)
+
 ### Implementation state of event-backbone
 
 The checkbox stays unticked and the status stays `approved` because the
@@ -373,6 +375,14 @@ unscheduled.
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
+
+- 2026-11-21: Fix course-dates-anchored-at-planning-start applied and
+  verified. A course's dates came from the day planning began, in UTC, while
+  its first check-in came from approval, so a draft approved two days late
+  marked every session two days behind and moved the approved end date out of
+  reach. The planner now sets the start date the day after approval in local
+  time, the first check-in reads it, and the syllabus says its dates are
+  provisional. ADR 0011 gains a note. 878 tests pass.
 
 - 2026-11-21: Phase 3 built: session-engine v2, quiz-engine, memory-layer and
   slot-picker, plus the Must fixes a crawl against the plans found missing

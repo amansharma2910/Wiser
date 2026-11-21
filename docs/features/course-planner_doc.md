@@ -99,6 +99,16 @@ check-in, and the planner learns nothing about sessions. The confirmation
 message now says the first check-in will follow, instead of promising a later
 phase.
 
+**Dates are set at approval** (2026-11-21,
+docs/fixes/fix_plan_course-dates-anchored-at-planning-start.md). The start
+date shown in the syllabus is provisional, from the day after planning began
+in local time, and the syllabus says so. `commit_course` re-anchors it to the
+day after approval through `next_local_day` in `planner/state.py` and
+recomputes the end date. Before the fix the start date was the UTC date at
+planning start plus one day and never moved, so a draft approved late, or a
+plan made between local midnight and the UTC offset, put every session behind
+before the first one was sent.
+
 `await_length_choice` and `await_approval` are the two steps that end a run
 without enqueueing a continuation, because what they are waiting for is a
 person. Everything else chains.
