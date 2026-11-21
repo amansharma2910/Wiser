@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-21, after Phase 3 planning. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
+Last updated: 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -36,7 +36,7 @@ For tests 16 to 27 you additionally need:
 
 **The clock offset.** Tests 20 and 22 use `WISER_CLOCK_OFFSET_HOURS`, which makes Wiser behave as if it were that many hours later. Set it in `.env` and restart, exactly as with `WISER_FAULT_INJECTION`. An offset process logs a CRITICAL line at startup, and a production process refuses to start with one set. **Unset it and restart when you finish.**
 
-**Table names.** Phase 3's tables are named at implementation. Where a step below says "the session records" or "the facts table", documentation-mode replaces the description with the exact query once the schema exists.
+**Querying Phase 3 state.** Run each query below as `docker compose exec db psql -U wiser -c "<query>"`. Sessions are rows in `learning_sessions` and learner facts are rows in `learner_facts`. Find the course id with `select id, status from courses order by id desc limit 1;`. A forgotten fact keeps its row as the record, with `forgotten_at` set; only rows where `forgotten_at` is null are live.
 
 Commands assume you are at the repository root, which is the directory holding `docker-compose.yml`. "Run on the host" means type it in that shell. This is a monorepo: the backend lives in `backend/`, so commands that are not run through Docker use `uv run --directory backend`, which runs them from inside that project.
 
@@ -442,7 +442,7 @@ Use your three-study-day concept. With the calendar disconnected, check-ins land
 | 11 | Note the time between each free-text answer and its feedback | Write the times down. Under 30 seconds is the target. This is SE-AC-25, advisory |
 | 12 | After the session closes, ask "what is the difference between X and Y?" about the topic | An answer drawn from the reading. Then `/status` shows the session as completed and the next check-in unchanged. This is SE-AC-17 |
 | 13 | Open the markdown course file | One session block and one reported block for day 1, each with a marker. Their scores and dates match the database. This is ML-AC-1 and ML-AC-3 |
-| 14 | Query the facts table | One misconception row from the partial answer in step 10 |
+| 14 | Run `select kind, fact from learner_facts where course_id = <course id> and forgotten_at is null;` | One misconception row from the partial answer in step 10 |
 | 15 | Complete days 2 and 3 the same way | On day 2, the lesson or the feedback takes account of day 1's misconception without being asked. One review of day 1's topic follows day 2's three questions. On day 3, up to two reviews follow: day 2's topic, plus day 1's again only if its review on day 2 was answered wrong |
 | 16 | After day 3 | Exactly one closing message: 3 of 3 sessions completed, the average score, and how each topic stands. This is SE-AC-18 |
 | 17 | Query `runs` for the whole course | Every duration is under 120000 ms. This is SE-AC-14 |
@@ -490,7 +490,7 @@ Uses the clock offset. Needs a course with at least two sessions left and at lea
 | 5 | Answer one review wrong and one right | Feedback for each |
 | 6 | Advance the offset by one day and restart | The topic answered wrong is reviewed again in the next session |
 | 7 | Advance the offset by two days and restart | The topic answered right is reviewed now, not before. This is the Leitner interval in QE-AC-8 |
-| 8 | Query the session records for this course | The session left unanswered in step 1 and started in step 3 has `missed` true. Every session started on the day its check-in first arrived has `missed` false. A session still open and never started has no value. Nothing else about the course changed because of the flag. This is SE-AC-27 |
+| 8 | Run `select session_index, status, started_at, missed from learning_sessions where course_id = <course id> order by session_index;` | The session left unanswered in step 1 and started in step 3 has `missed` true. Every session started on the day its check-in first arrived has `missed` false. A session still open and never started has no value. Nothing else about the course changed because of the flag. This is SE-AC-27 |
 | 9 | Unset the offset and restart | No CRITICAL line |
 
 **Fails if:** a second check-in arrives while one is open, OR the approved end date moves, OR more than two reviews appear in one session, OR a review arrives earlier or later than its interval, OR the missed flag disagrees with the day each session was started.
@@ -521,16 +521,16 @@ To avoid waiting until 22:00, temporarily set `WISER_QUIET_HOURS_START` to about
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | During a session, send "please use more worked examples" | Acknowledged. A preference row appears in the facts table |
+| 1 | During a session, send "please use more worked examples" | Acknowledged. `select id, fact from learner_facts where kind = 'preference' and forgotten_at is null;` shows the new row |
 | 2 | In the mem0 dashboard, find the memory for that preference | Present, with Wiser's fact id in its metadata |
 | 3 | Send `/memory` | A list of what Wiser remembers, by kind. Advisory |
 | 4 | Set the mem0 key in `.env` to an invalid value and restart | Startup succeeds. An invalid key cannot be detected until the first call. (An **empty** key would log a CRITICAL line at startup instead, which is ML-AC-9) |
-| 5 | Complete a session with one wrong answer | The session completes normally. The log shows a memory authorisation error at the first mem0 call, and the new misconception row exists in the facts table, marked unsynced |
-| 6 | Restore the real key and restart, then wait two minutes | The fact is now marked synced, and it appears in the mem0 dashboard exactly once. This is ML-AC-7 |
+| 5 | Complete a session with one wrong answer | The session completes normally. The log shows a memory authorisation error at the first mem0 call, and a new `misconception` row exists in `learner_facts` with `synced_at` empty |
+| 6 | Restore the real key and restart, then wait two minutes | The fact's `synced_at` is now set, and it appears in the mem0 dashboard exactly once. This is ML-AC-7 |
 | 7 | Check the request log for one mem0 add | It carries `infer: false`. This is ML-AC-5 |
-| 8 | Send `/forget` for the preference from step 1 | It is gone from the facts table and from the mem0 dashboard. Later lessons no longer reflect it. This is ML-AC-11 |
+| 8 | Send `/forget` for the preference from step 1 | Its `learner_facts` row now has `forgotten_at` set (the row is kept), the drain then sets `mem0_deleted_at`, and it is gone from the mem0 dashboard. `/memory` no longer lists it. Later lessons no longer reflect it. This is ML-AC-11 |
 
-**Fails if:** a session waits on or fails because of mem0, OR a fact is lost or appears twice in mem0, OR any add is sent without `infer: false`, OR a forgotten fact survives in either place.
+**Fails if:** a session waits on or fails because of mem0, OR a fact is lost or appears twice in mem0, OR any add is sent without `infer: false`, OR a forgotten fact is still live in `learner_facts` or present in mem0.
 
 ---
 
@@ -585,8 +585,8 @@ Follow test 8's procedure on a course that has completed at least one session an
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
 | 1 | Run test 8 steps 1 to the restore | The database and the course file archive restore from the same run |
-| 2 | Compare the facts table row count before and after | Identical |
-| 3 | Open the restored course file | Its session blocks match the restored session records |
+| 2 | Compare `select count(*) from learner_facts;` before and after | Identical |
+| 3 | Open the restored course file | Its session blocks match the restored `learning_sessions` rows |
 | 4 | Run `wiser next-slots` | Picks come from the calendar, so the restored token decrypts with the production key |
 
 **Fails if:** facts are missing, OR the course file and database disagree after restore, OR the restored token will not decrypt.
@@ -608,9 +608,9 @@ Needs a live compressed course with at least one session left, the real gateway,
 | 5 | Make grading slow: set `WISER_OPENROUTER_BASE_URL` to an unreachable address and restart. In the next session, answer a free-text question | You are told feedback is delayed |
 | 6 | Send `/endcourse`, then "yes" | Exactly one closing message, reporting sessions completed against planned and saying a new course can be started |
 | 7 | Restore the real address, restart, and wait two minutes | No feedback for the answer from step 5 ever arrives. No grade row exists for it, and the course file has no entry for it |
-| 8 | Query the course and session records, and the timers | The course is abandoned. The session from step 5 is abandoned, neither completed nor skipped. No pending `session` timer remains for this course. The course file ends with one closing entry |
+| 8 | Run `select status from courses where id = <course id>;`, `select session_index, status from learning_sessions where course_id = <course id> order by session_index;` and `select count(*) from timers where kind = 'session' and status = 'pending' and payload->>'course_id' = '<course id>';` | The course is abandoned. The session from step 5 is abandoned, neither completed nor skipped. No pending `session` timer remains for this course. The course file ends with one closing entry |
 | 9 | Send `/status`, then `/endcourse` | No course is running, and there is nothing to end |
-| 10 | Query the facts table | The preference rows from this course are still there |
+| 10 | Run `select kind, fact from learner_facts where kind = 'preference' and forgotten_at is null;` | The preference rows from this course are still there |
 | 11 | Plan and approve a new small course, then start its first session | Planning works normally, so the ended course no longer blocks a new one. The first lesson reflects the earlier preference (for example, it leads with a worked example). The previous course's misconceptions are not mentioned. This is ML-AC-14, advisory |
 
 **Fails if:** anything ends without the "yes" reply, OR a "yes" after the window ends the course, OR `/stop` or `/abandon` ends the course, OR feedback, a grade or a course file entry appears for the in-flight answer after the ending, OR a `session` timer survives for the ended course, OR a new course cannot be planned afterwards.
@@ -680,7 +680,7 @@ For tests 16 to 27, also record:
 11. Whether the clock offset or fault injection was set, and their values.
 12. The session and question in progress, and which step it was at.
 13. For a calendar failure, the source of each pick from `wiser next-slots`, and whether a reconnect message was sent.
-14. For a memory failure, the facts table's synced and unsynced counts, and whether the mem0 key was valid at the time.
+14. For a memory failure, the synced and unsynced counts from `select synced_at is not null as synced, count(*) from learner_facts where forgotten_at is null group by 1;`, and whether the mem0 key was valid at the time.
 15. Whether the startup log named any fake adapter. As in Phase 2, a test that ran against a fake proves nothing about the real vendors.
 16. For an ending failure (test 26), whether an end request was pending, when it was made, and the course and session statuses afterwards.
 17. For a re-check failure (test 27), the planned time from the morning `/status`, the busy blocks at fire time, and the source and `moved` value of each pick in the log.
