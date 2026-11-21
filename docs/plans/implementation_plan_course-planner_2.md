@@ -186,3 +186,102 @@ Each item is a test that must pass, in addition to v1's eleven.
    Phase 2, ships with v2. The user chose this over shipping v1 first with
    active days as a follow-up, accepting a later ship date in exchange for
    one release with honest timelines.
+
+## 11. Chosen Approach
+
+Settled in architecture-mode on 2026-11-21 and recorded in ADR 0016. v1's
+section 11 stands except where this amends it.
+
+| Decision | Choice | ADR |
+| :---- | :---- | :---- |
+| Detection outside the minutes reply | A keyword prefilter sends a short level, goal or `/setup` reply that mentions days to the existing extraction slot, whose schema gains `active_days`. Replies without a day keyword are stored verbatim as today. Chosen by the user over the recommended deterministic parser. | 0016 |
+| Minutes reply | `IntakeMinutes` gains `active_days` and `per_week`, both defaulted. The model reports what was said, and code divides a weekly total by active days, rounded half up, inside the existing 5 to 240 bounds. | 0016 |
+| Storage | Active days sits in the planner record's intake as a non-question field, outside `INTAKE_ORDER`. `courses.active_days`, smallint, default 7, 1 to 7, in migration 0003. | 0016 |
+| `estimated_days` | Reinterpreted as study days. The estimate prompt asks for study days. One pure calendar-length function feeds the end date, the length check, the summary and telemetry. | 0016 |
+| Display | Topic start days are shown as dates derived from the study-day index. `scheduled_day` is never stored as a date (ADR 0011 amendment). | 0016, 0011 |
+
+**Open questions.**
+
+1. **Detection outside the minutes reply. Closed**: a keyword prefilter to
+   the model (ADR 0016 decision 1).
+2. **Out-of-range counts. Closed as assumed**: ignored, current value kept.
+3. **What `estimated_days` means. Closed**: study days, with the column name
+   kept (ADR 0016 decision 8).
+
+**Sequencing.** The user chose to fix restates-concept-wipes-intake (roadmap
+item 11) through fix-mode before v2 is built, because "No, weekdays only"
+would otherwise wipe intake.
+
+## 12. QA
+
+Defined in qa-mode on 2026-11-21. v1's section 12 stands: its seventeen
+criteria still apply, and the test strategy is unchanged (fakes for channel,
+gateway and search, Postgres, a temporary course directory, offline with no
+keys). This section adds criteria CP-AC-18 onward, numbered after v1's.
+
+### 12.1 Acceptance Criteria
+
+| ID | Criterion | Pass condition |
+| :---- | :---- | :---- |
+| CP-AC-18 | Days are captured from any intake reply | Over a phrase table, "weekdays" gives 5, "weekends" 2, "no days off", "every day" and "daily" 7, and "3 days a week" 3. Each is captured from a short level or goal reply (through the prefilter), a long reply, the minutes reply, and a `/setup` line |
+| CP-AC-19 | Nothing stated means 7, and nothing vague is guessed | An intake that never mentions days stores 7. "Most days" and "a few times a week" store 7. "8 days a week" and "0 days" are ignored and the current value is kept |
+| CP-AC-20 | The latest statement wins | Days stated in the goal reply survive a minutes reply that does not mention days. A later statement replaces an earlier one |
+| CP-AC-21 | The common case costs nothing extra | An intake of short replies with no day keyword makes exactly the model calls v1 makes, asserted by call count. A short reply with a day keyword makes exactly one extraction call |
+| CP-AC-22 | Weekly totals become daily minutes | "5 hours a week, weekdays" stores 60 minutes and 5 days. "5 hours a week" stores 43 minutes and 7 days. "2.5 hours a week, 4 days a week" stores 38, rounding half up. A weekly figure that divides to more than 240 a day is refused and the minutes question is asked again |
+| CP-AC-23 | Calendar length is derived from study days | 14 study days at 5 days a week give 20 calendar days and an end date 19 days after the start. At 7 days a week every date equals v1's for the same estimate. At 1 day a week, 14 study days give 98 calendar days |
+| CP-AC-24 | The warning measures calendar time, and every weeks figure agrees | 16 study days at 5 days a week warn (23 calendar days). At 7 they do not. The weeks figure is identical in the length check, the syllabus summary and the `course_created` telemetry, because all three read one function |
+| CP-AC-25 | The study-day index is stored and dates are only shown | `scheduled_day` holds study-day indexes within 1 to the estimate. The syllabus and the course markdown show "5 days a week, about 60 minutes a day" and each topic's start as a date derived from its index |
+| CP-AC-26 | Both stores agree on active days | After `/approve`, `courses.active_days` and the course markdown state the same value. Derived from one step result, as CP-AC-5 requires |
+| CP-AC-27 | Existing courses are untouched | After the migration, a course created before it reads 7 active days and its stored dates are byte-identical. The column rejects 0 and 8. The downgrade removes the column cleanly |
+| CP-AC-28 | Telemetry records the field, never the words | Capturing active days emits the intake field event with `field` and whether it was stated or defaulted. No property contains the learner's wording |
+| CP-AC-29 | A failed extraction loses nothing else | When the extraction call on a prefiltered short reply fails, the field is stored from the raw text as today, active days keeps its current value, and intake moves on |
+
+### 12.2 Evaluation Criteria
+
+- **CP-AC-18 to CP-AC-29 are all release blocking.** Every one of them is
+  about a date or duration the learner approves and then lives by, or about
+  the cost and storage guarantees v1 already blocks on. None is a
+  conversational nicety.
+- CP-AC-21 is asserted by call count, not cost, because the fake model
+  charges nothing.
+- CP-AC-23 at 7 days a week is a characterisation criterion: the same
+  estimates must produce v1's dates exactly, so it is written against v1's
+  outputs before the change.
+- Deliberately changed tests, each a reversal of v1 behaviour that v2
+  specifies: the minutes prompt no longer refuses weekly totals; the
+  `IntakeMinutes` and `IntakeAnswer` schemas gain defaulted fields; "about
+  five hours a week" is now accepted (43 minutes over 7 days) rather than
+  refused; and weeks figures come from calendar length. No other existing
+  test may change.
+
+### 12.3 Automated Test Cases
+
+**Unit, fast, no I/O**
+
+1. CP-AC-18, CP-AC-19: the prefilter's keyword table, including word boundaries ("daily" matches, "dailies" does not) and replies that must not trigger it
+2. CP-AC-22: weekly-to-daily arithmetic, rounding half up, bounds
+3. CP-AC-23, CP-AC-24: the calendar-length function at 1 to 7 days, the end date, and the warning either side of three calendar weeks
+4. CP-AC-25: display dates from study-day indexes at 5 and 7 days a week
+5. CP-AC-19: out-of-range and zero sentinels are ignored
+
+**Integration, fakes plus Postgres plus a temporary directory**
+
+6. CP-AC-18, CP-AC-20: full intakes with days stated in each reply position, and a later override
+7. CP-AC-21: call counts for a no-days intake and for one short reply with a day keyword
+8. CP-AC-22: the minutes reply with weekly totals end to end
+9. CP-AC-23 at 7 days: v1's integration estimates re-run with identical dates
+10. CP-AC-26: approve, then compare active days in the row and the file
+11. CP-AC-27: a course inserted before the migration, then upgrade, read and downgrade
+12. CP-AC-28: the telemetry events from a stated and a defaulted intake
+13. CP-AC-29: a failing extraction on a prefiltered reply
+
+### 12.4 Edge Cases to Handle
+
+| Edge case | Required behaviour |
+| :---- | :---- |
+| "I have a week to learn this" | Matches the prefilter (`a week`) and costs one extraction call. The model returns 0, so active days is unchanged |
+| "No days off" at the minutes question | Captured as 7. Not a restatement, so intake is not cleared (fix restates-concept-wipes-intake lands first) |
+| "No, weekdays only" at any question | Captured as 5, and no intake answer is cleared, once the defect fix lands |
+| Days stated in the concept on `/setup` | The concept is stored without the day phrase, and active days is captured |
+| A weekly total and a daily figure in one reply | The daily figure wins, `per_week` is false |
+| Active days changes after the estimate step | Not possible: intake is complete before the estimate. Changing days after approval is a v2 non-goal |
