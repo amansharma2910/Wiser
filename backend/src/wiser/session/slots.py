@@ -128,10 +128,15 @@ class SlotPicker:
         return self._settings.tz
 
     async def first_checkin(self, course: CourseRecord, *, now: datetime) -> Pick:
-        """M6 and SE-AC-1. The first study day computed from the approval
-        instant in local time, never from the stored start date, which was
-        set in UTC when planning began (ADR 0011 decision 8)."""
-        day = now.astimezone(self.tz).date() + timedelta(days=1)
+        """M6 and SE-AC-1. The first check-in is on the course's start date,
+        which the planner sets to the day after approval in local time (fix
+        course-dates-anchored-at-planning-start, superseding the separate
+        calculation ADR 0011 decision 8 first made here). Reading the stored
+        date is what keeps session 1's planned date and its delivery on the
+        same day. Only a start already in the past, from a long backlog, falls
+        back to the next local day."""
+        today = now.astimezone(self.tz).date()
+        day = course.start_date if course.start_date >= today else today + timedelta(days=1)
         return await self.pick_on(course, day, purpose="first")
 
     async def next_checkin(self, course: CourseRecord, *, now: datetime, purpose: str) -> Pick:

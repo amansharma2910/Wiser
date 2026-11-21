@@ -93,6 +93,7 @@ from wiser.planner.state import (
     intent_from_command,
     length_check,
     mentions_days,
+    next_local_day,
     next_question,
     oversize_path_from,
     resolve_intent,
@@ -487,7 +488,9 @@ class Planner:
         session.status = SessionStatus.PLANNING
         session.step = PlannerStep.ESTIMATE
         session.step_attempts = 0
-        session.data.setdefault("start_date", (now.date() + timedelta(days=1)).isoformat())
+        # Provisional: the syllabus shows dates from it, and approval
+        # re-anchors it (fix course-dates-anchored-at-planning-start).
+        session.data.setdefault("start_date", next_local_day(now, self._settings.tz).isoformat())
         ctx.dirty = True
         self._say(ctx, session, say.PLANNING_STARTED)
         self._queue_continuation(ctx, session)
@@ -983,7 +986,10 @@ class Planner:
             int(note["position"]): str(note["rationale"]) for note in draft.get("topic_notes", [])
         }
         intake = session.intake
-        start = _start_date(session, now)
+        # The course starts the day after approval in local time, whatever day
+        # planning began, so a draft approved late is not late from session 1.
+        start = next_local_day(now, self._settings.tz)
+        session.data["start_date"] = start.isoformat()
         days = int(estimate.get("estimated_days", self._settings.course_default_days))
         active = _active_days(intake)
         length = calendar_days(days, active)

@@ -276,6 +276,9 @@ def syllabus(
         tail += [closing.strip(), ""]
     tail += [
         "",
+        "Dates count from approval: the course starts the day after you approve it, "
+        "and the confirmation gives the final dates.",
+        "",
         f"Syllabus version {version}. Send /approve to start, or /revise "
         "followed by what you would like changed. A plain reply works too.",
     ]

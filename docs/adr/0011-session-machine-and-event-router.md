@@ -232,3 +232,16 @@ courses and on sessions. The router's suite gains the confirmation ordering:
 `/endcourse`, then "yes" with a question open; `/endcourse`, then an answer;
 and a "yes" after the window. A grading continuation that meets an abandoned
 session is a new path in the crash suite.
+
+## Note, 2026-11-21: one start date (fix course-dates-anchored-at-planning-start)
+
+Decision 8 computed the first check-in from the approval instant in local
+time and left the course's stored start date, set in UTC at planning start,
+alone. Every other date (each session's planned date, the approved end date,
+the completion metric) kept reading the stored value, so a draft approved
+late made the course late from session 1. The fix keeps decision 8's rule and
+moves it to one place: the planner sets the course's start date to the day
+after approval in local time at commit, through a shared `next_local_day`
+helper, and the first check-in reads the stored start date. The two agree by
+construction. Chosen by the user on 2026-11-21; see
+docs/fixes/fix_plan_course-dates-anchored-at-planning-start.md.

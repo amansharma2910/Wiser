@@ -445,3 +445,14 @@ class TestReportedSection:
         sessions, reported = content.split(entries.REPORTED_HEADING)
         assert "s1" in sessions and "s2" in sessions
         assert "r1" in reported and "r2" in reported and "s2" not in reported
+
+
+class TestNextLocalDay:
+    """Fix course-dates-anchored-at-planning-start."""
+
+    def test_across_a_utc_date_boundary(self):
+        from wiser.planner.state import next_local_day
+
+        instant = datetime(2026, 11, 18, 19, 0, tzinfo=UTC)  # 00:30 IST on the 19th
+        assert next_local_day(instant, ZoneInfo("Asia/Kolkata")) == date(2026, 11, 20)
+        assert next_local_day(instant, UTC_TZ) == date(2026, 11, 19)

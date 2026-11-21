@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+
+from zoneinfo import ZoneInfo
 
 from wiser.models import (
     INTAKE_ORDER,
@@ -196,6 +198,18 @@ def schedule_days(topic_count: int, total_days: int) -> list[int]:
     span = max(total_days, topic_count)
     step = span / topic_count
     return [min(int(index * step) + 1, span) for index in range(topic_count)]
+
+
+def next_local_day(now: datetime, tz: ZoneInfo) -> date:
+    """The day after an instant, in the configured timezone.
+
+    The one place a course's start is computed (fix
+    course-dates-anchored-at-planning-start). The planner uses it for the
+    provisional start shown in the syllabus and again at approval, and the
+    session engine's first check-in reads the result rather than computing
+    its own, so the two cannot disagree.
+    """
+    return now.astimezone(tz).date() + timedelta(days=1)
 
 
 def end_date(start: date, calendar_length: int) -> date:

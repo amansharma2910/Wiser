@@ -73,9 +73,11 @@ there (SE-AC-2). No reply at any step clears or rewinds state (SE-AC-12).
 
 ### Scheduling
 
-Approval enqueues `{owner: session, purpose: start}`. The engine asks the
-slot picker for the first check-in on the next local day and sets a `session`
-timer keyed on `course_id` (never `session_id`, which `cancel_timers` matches
+Approval enqueues `{owner: session, purpose: start}`. The planner has already
+set the course's start date to the day after approval in local time, and the
+engine asks the slot picker for the first check-in on that date, so session
+1's planned date and its delivery fall on the same day (fix
+course-dates-anchored-at-planning-start). It sets a `session` timer keyed on `course_id` (never `session_id`, which `cancel_timers` matches
 for the planner). When a check-in fires with a session open it is recorded as
 held and dropped; closing the open session schedules the next study day, so
 every later date moves back. `/pause` cancels the course's session timers;

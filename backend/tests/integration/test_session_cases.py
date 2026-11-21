@@ -145,6 +145,65 @@ class TestCase4FirstCheckin:
         assert due > clock.now()
 
 
+class TestCourseDatesAnchorAtApproval:
+    """Fix course-dates-anchored-at-planning-start."""
+
+    async def test_a_draft_approved_two_days_late_starts_after_approval(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        planned_on = clock.now().date()
+        await approve_course(
+            worker,
+            db,
+            clock,
+            settings,
+            model_client,
+            search_adapter,
+            before_approval=lambda: clock.advance(days=2),
+        )
+        course = await db.fetchrow("select * from courses")
+        assert course["start_date"] == planned_on + timedelta(days=3)
+        assert course["estimated_end_date"] == course["start_date"] + timedelta(days=2)
+        timer = (await pending_timers(db, purpose="checkin"))[0]
+        assert timer["due_at"].date() == course["start_date"]
+        await reach_checkin(worker, db, clock, settings)
+        first = await open_session(db)
+        assert first["planned_date"] == first["first_delivered_at"].date()
+
+    async def test_after_local_midnight_the_start_is_local_tomorrow(
+        self,
+        db,
+        settings,
+        clock,
+        telemetry,
+        alerter,
+        planner,
+        sessions,
+        model_client,
+        search_adapter,
+    ):
+        """00:30 in Asia/Kolkata is 19:00 UTC the day before."""
+        local = settings.model_copy(update={"timezone": "Asia/Kolkata"})
+        planner._settings = local
+        sessions._settings = local
+        sessions._slots._settings = local
+        kolkata_worker = Worker(
+            db,
+            settings=local,
+            clock=clock,
+            telemetry=telemetry,
+            alerter=alerter,
+            handler=Handler(planner, sessions).handle,
+        )
+        clock.set(datetime(2026, 11, 18, 19, 0, tzinfo=UTC))
+        await approve_course(kolkata_worker, db, clock, local, model_client, search_adapter)
+        course = await db.fetchrow("select * from courses")
+        assert course["start_date"].isoformat() == "2026-11-20"
+        timer = (await pending_timers(db, purpose="checkin"))[0]
+        assert timer["due_at"].astimezone(local.tz).date() == course["start_date"]
+        assert await said(db, "Dates count from approval")
+
+
 # ------------------------------------------------------------------ case 9
 
 

@@ -63,8 +63,12 @@ async def approve_course(
     days: int = 3,
     topics: int = 3,
     reading: bool = True,
+    before_approval=None,
 ):
-    """Plan, approve, and let the session engine schedule the first check-in."""
+    """Plan, approve, and let the session engine schedule the first check-in.
+
+    ``before_approval`` runs once the syllabus is presented, so a test can
+    move the clock between planning and approval."""
     model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=days, topics=topics))
     model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload(topics=topics))
     if reading:
@@ -92,6 +96,8 @@ async def approve_course(
         await drive(worker, db, clock, settings=settings, limit=4)
         await inject(db, clock, answer)
     await drive(worker, db, clock, settings=settings)
+    if before_approval is not None:
+        before_approval()
     await inject(db, clock, "/approve")
     await drive(worker, db, clock, settings=settings)
     course = await db.fetchrow("select * from courses")
