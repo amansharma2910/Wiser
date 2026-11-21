@@ -209,6 +209,36 @@ class TestCase8IntakeSurvivesARestart:
         assert session.intake["concept"] == "Kafka consumer groups"
         assert "level" not in session.intake
 
+    async def test_a_changed_concept_clears_the_answers_given_for_the_old_one(
+        self, db, settings, clock, worker
+    ):
+        """Fix restates-concept-wipes-intake. /setup is the way to change mind."""
+        await inject(db, clock, "/setup Postgres advisory locks")
+        for answer in ANSWERS[:2]:
+            await drive(worker, db, clock, settings=settings, limit=4)
+            await inject(db, clock, answer)
+        await drive(worker, db, clock, settings=settings, limit=4)
+        await inject(db, clock, "/setup Kafka consumer groups")
+        await drive(worker, db, clock, settings=settings, limit=4)
+
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake == {"concept": "Kafka consumer groups"}
+        assert await said(db, "Where are you starting from")
+
+    async def test_the_same_concept_re_sent_keeps_the_answers(self, db, settings, clock, worker):
+        """A replayed /setup must read identically to one that was not replayed."""
+        await inject(db, clock, "/setup Postgres advisory locks")
+        await drive(worker, db, clock, settings=settings, limit=4)
+        await inject(db, clock, ANSWERS[0])
+        await drive(worker, db, clock, settings=settings, limit=4)
+        await inject(db, clock, "/setup Postgres advisory locks")
+        await drive(worker, db, clock, settings=settings, limit=4)
+
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake["level"] == ANSWERS[0]
+
     async def test_an_unrecognised_command_is_not_stored_as_an_answer(
         self, db, settings, clock, worker
     ):
@@ -280,6 +310,33 @@ class TestMinutesInTheLearnersOwnWords:
         assert session.status is SessionStatus.PLANNING
         prompt = model_client.calls_for(str(TaskSlot.INTAKE_MINUTES))[-1]["messages"]
         assert "1 hour a day. No days off" in str(prompt)
+
+    async def test_a_reply_starting_no_is_an_answer_not_a_restart(
+        self, db, settings, clock, worker, model_client
+    ):
+        """Fix restates-concept-wipes-intake: the reported reply."""
+        await self._reach_the_minutes_question(worker, db, clock, settings)
+        script_minutes(model_client, 60)
+        await self._answer(worker, db, clock, settings, "No, about an hour")
+
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake["concept"] == "Postgres advisory locks"
+        assert session.intake["level"] == ANSWERS[0]
+        assert session.intake["goal"] == ANSWERS[1]
+        assert session.intake["minutes_per_day"] == 60
+        assert session.status is SessionStatus.PLANNING
+
+    async def test_actually_at_the_level_question_is_the_level(self, db, settings, clock, worker):
+        """No prefix second-guesses an answer, at any question."""
+        await inject(db, clock, "/setup Postgres advisory locks")
+        await drive(worker, db, clock, settings=settings, limit=4)
+        await self._answer(worker, db, clock, settings, "Actually I'm a beginner")
+
+        session = await session_of(db)
+        assert session is not None
+        assert session.intake["concept"] == "Postgres advisory locks"
+        assert session.intake["level"] == "Actually I'm a beginner"
 
     async def test_a_short_answer_still_goes_to_the_model(
         self, db, settings, clock, worker, model_client

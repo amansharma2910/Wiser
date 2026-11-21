@@ -311,7 +311,9 @@ index can only enforce one open conversation against a committed row. A crash
 in that window leaves the `/setup` message claimable again, and capturing the
 replay as an intake answer would store the literal command as the concept. A
 replayed `/setup` re-seeds idempotently, and an unrecognised command during
-intake is answered rather than stored. Three integration tests cover it.
+intake is answered rather than stored. Three integration tests cover it. A
+`/setup` naming a different concept clears the answers given for the old one
+(added by the restates-concept-wipes-intake fix).
 
 ### 6. `wiser plan-course` drives the real worker
 
@@ -375,6 +377,18 @@ write plain text, with a blank line where each rule was and `•` for
 subtopics. Bold was given up rather than turning on `parse_mode=HTML`, which
 would have touched every outbound message and turned an escaping slip into a
 dead-lettered message.
+
+**A reply starting "No, " or "actually" wiped intake** (2026-11-21,
+docs/fixes/fix_plan_restates-concept-wipes-intake.md). A prefix heuristic,
+`restates_concept`, treated any reply beginning "actually", "no, ",
+"instead", "change that" or "scratch that" as a restated concept at any
+question after the first. It cleared every answer and stored the reply as
+the concept, so "No, about an hour" at the minutes question became the
+course's title. The heuristic is removed, and no reply to a question ever
+clears intake. Changing concept mid-intake is done with `/setup <concept>`:
+`_seed_concept` clears level, goal and minutes when the concept actually
+changes, and leaves them alone on a replay of the same concept. This brings
+the planner in line with ADR 0011 decision 3.
 
 ## Open Obligations
 

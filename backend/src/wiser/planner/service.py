@@ -90,7 +90,6 @@ from wiser.planner.state import (
     next_question,
     oversize_path_from,
     resolve_intent,
-    restates_concept,
     revision_allowed,
     schedule_days,
     waits_for_user,
@@ -371,12 +370,6 @@ class Planner:
             self._say(ctx, session, say.did_not_understand(QUESTIONS[field]))
             return
 
-        if restates_concept(text) and session.intake.get(str(IntakeField.CONCEPT)):
-            # The edge case: fields the new concept invalidates are cleared
-            # rather than mixed with the old ones.
-            session.intake = {}
-            field = IntakeField.CONCEPT
-
         value: Any
         if field is IntakeField.MINUTES_PER_DAY:
             minutes = await self._extract_minutes(text, session, ctx)
@@ -411,7 +404,15 @@ class Planner:
         crash happened in between.
         """
         session = _require_session(ctx)
-        if concept and session.intake.get(str(IntakeField.CONCEPT)) != concept:
+        current = session.intake.get(str(IntakeField.CONCEPT))
+        if concept and current != concept[:300]:
+            if current:
+                # A changed mind, said the only way that cannot be misread.
+                # The other answers were given for the old concept, so they
+                # are cleared rather than mixed with the new one (v1 section
+                # 12.4). No reply to a question ever does this; a prefix
+                # heuristic that tried wiped intake on "No, about an hour".
+                session.intake = {}
             session.intake[str(IntakeField.CONCEPT)] = concept[:300]
             ctx.dirty = True
             self._telemetry.emit(

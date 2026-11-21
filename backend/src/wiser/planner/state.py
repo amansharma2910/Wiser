@@ -104,17 +104,6 @@ def accept_minutes(minutes: int) -> int | None:
     return minutes
 
 
-def restates_concept(text: str) -> bool:
-    """The edge case where a user changes their mind mid-intake.
-
-    Deliberately narrow: an explicit restatement is honoured, an ordinary
-    answer is not second-guessed. Treating every answer as a possible new
-    concept would make the conversation impossible to finish.
-    """
-    lowered = text.strip().lower()
-    return lowered.startswith(("actually", "no, ", "instead", "change that", "scratch that"))
-
-
 def length_check(estimated_days: int, *, threshold_days: int) -> LengthCheck:
     return LengthCheck(estimated_days=estimated_days, threshold_days=threshold_days)
 

@@ -42,7 +42,6 @@ from wiser.planner.state import (
     next_question,
     oversize_path_from,
     resolve_intent,
-    restates_concept,
     revision_allowed,
     schedule_days,
     waits_for_user,
@@ -168,20 +167,6 @@ class TestCase3IntakeCompleteness:
         assert set(schema["required"]) == {"minutes", "understood"}
         assert "maximum" not in str(schema)
         assert schema["properties"]["minutes"]["type"] == "integer"
-
-    @pytest.mark.parametrize(
-        "reply",
-        ["actually, make it Rust", "no, I meant Kafka", "scratch that, something else"],
-    )
-    def test_an_explicit_restatement_is_recognised(self, reply):
-        """The edge case where a user changes their mind mid intake."""
-        assert restates_concept(reply)
-
-    @pytest.mark.parametrize("reply", ["beginner", "I want to ship a feature", "20 minutes"])
-    def test_an_ordinary_answer_is_not_second_guessed(self, reply):
-        """Treating every answer as a possible new concept would make the
-        conversation impossible to finish."""
-        assert not restates_concept(reply)
 
 
 # --------------------------------------------------------------- case 4

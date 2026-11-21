@@ -47,7 +47,7 @@ One line per fix plan in docs/fixes/, in the same parseable shape, with `fix_pla
 
 - [ ] minutes-natural-language: Read the minutes-per-day intake answer in the learner's own words ("1 hour" is 60) instead of a bare number, related to course-planner (fix_plan: minutes-natural-language, severity: medium, status: applied)
 - [ ] telegram-plan-markdown: Send the syllabus and length warning as plain text, since Telegram showed the raw Markdown symbols, related to course-planner (fix_plan: telegram-plan-markdown, severity: medium, status: applied)
-- [ ] restates-concept-wipes-intake: A reply starting "no, " at any intake step is read as a change of concept and clears intake, related to course-planner (fix_plan: none, status: not_started)
+- [x] restates-concept-wipes-intake: No reply to an intake question clears intake any more; a changed concept goes through /setup, which clears only the answers given for the old one, related to course-planner (fix_plan: restates-concept-wipes-intake, severity: high, status: verified)
 
 ### Implementation state of event-backbone
 
@@ -256,9 +256,10 @@ implementation waits on item 12, then item 8, in that order.
     30, 38 and a re-ask. It needs the OpenRouter key from item 8, and is the
     only check that the provider accepts the new `intake_minutes` schema.
     Passing flips the fix plan to `verified`.
-11. **Fix restates-concept-wipes-intake.** Found during the minutes analysis:
-    "No, about an hour" at the minutes question clears every intake answer.
-    Needs its own impact analysis before a fix plan.
+11. **Fix restates-concept-wipes-intake. Done 2026-11-21, verified.** The
+    prefix heuristic is removed (docs/fixes/fix_plan_restates-concept-wipes-intake.md),
+    so "No, about an hour" is read as 60 minutes rather than as a new
+    concept. Fixed ahead of course-planner v2, as ADR 0016 required.
 12. **Course-planner v2: active days per week.** Interviewed 2026-11-21;
     docs/plans/implementation_plan_course-planner_2.md is `draft` and v1 is
     `superseded`. It captures days per week from intake replies with no new
@@ -337,6 +338,14 @@ implementation waits on item 12, then item 8, in that order.
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
+
+- 2026-11-21: Fix restates-concept-wipes-intake applied and verified. A reply
+  beginning "No, ", "actually" or "instead" at any intake question cleared
+  every answer and became the concept. The heuristic is removed, and `/setup`
+  with a different concept now clears the answers given for the old one.
+  ADR 0016 accepted for course-planner v2: a keyword prefilter for active
+  days and estimates read as study days, with QA defined (CP-AC-18 to 29).
+  539 tests pass.
 
 - 2026-11-21: Phase 3 decisions locked. Session-engine scope change: plan v2
   adds `/endcourse` with a confirmation reply and a recorded `missed` flag,
