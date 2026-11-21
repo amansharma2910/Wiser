@@ -109,3 +109,33 @@ Part 2's entry for the claim lease carries an obligation to revisit it in Phase 
 Fifteen further numbers chosen from reasoning rather than measurement, on top of the seven in Part 2. The honest ranking of how exposed each is: parameter 19's four band values are the least grounded and are explicitly scheduled for calibration; parameters 12, 16, 17 and 18 shape user-visible behaviour and will want tuning once a real course runs; parameters 8, 9, 10 and 14 are structural and should hold.
 
 Parameter 14 is a change to Phase 1 behaviour rather than a new Phase 2 value. It fixes a defect that was latent rather than observed, and the acceptance criteria for it belong to Phase 2 because that is the phase that makes it reachable.
+
+## Amendment, 2026-11-21: Phase 3 parameters
+
+Phase 3 adds sessions, quizzes, learner memory and calendar slot picking. ADRs 0011 to 0015 defer their numbers here, so every operational threshold stays in one document. The format of Parts 2 and 3 is continued: every value is configuration, never a literal, and the acceptance criteria assert the configured value. All values below were accepted by the user as one set on 2026-11-21.
+
+Two new vendors are added, both hand-rolled on `httpx` with no SDK: **hosted mem0** as a recall index (ADR 0013) and the **Google Calendar API** for free and busy times (ADR 0015). One new library is added: **`cryptography`**, for the encrypted refresh token.
+
+### Part 4: Phase 3 parameters
+
+| # | Parameter | Value | Reasoning |
+| :---- | :---- | :---- | :---- |
+| 23 | Run spend ceiling per course | **3 USD** | ADR 0012. About 1.5 times the upper uncached estimate of 1.9 USD for fourteen sessions, so a breach still indicates a loop. Separate from parameter 12, which stays at 2 USD for planning. |
+| 24 | Fixed check-in slot | **19:00 local** | PRD decision 4's fallback. Evening, after a working day, and three hours clear of quiet hours. |
+| 25 | Preferred window | **18:00 to 21:00 local** | Contains the fixed slot and ends an hour before quiet hours, so a 60 minute session started at the window's end still finishes outside them. |
+| 26 | Study days from a count | **Rolling 7-day quota** | ADR 0015. Course-planner v2 stores a count and implies no weekdays. The next study day is the next calendar day unless the trailing seven days already hold that many check-ins. Works with a sliding schedule and needs no weekday names. |
+| 27 | Session to topic mapping | **Session N covers the topic whose study-day span contains N**, its subtopics taken in order across that span | Uses `scheduled_day` as a study-day index, which is what it is today. The course-planner v2 conflict recorded in ADR 0011 was resolved on 2026-11-21: v2 keeps the study-day index. |
+| 28 | Review cap per session | **2** | Keeps a session inside a short day. Overflow carries forward, oldest due first. |
+| 29 | Leitner intervals | **1, 2, 4 and 8 calendar days** | Settled in discovery. Correct moves up one box, wrong returns to the first, partial stays. |
+| 30 | Review unit and entry | **Per topic, entering the first box when the topic's last session completes** | A topic is not reviewed while it is still being taught. Reviews are written from the topic's stored extract, which is linked per topic, never per subtopic. |
+| 31 | Calendar call timeout | **5 seconds**, then the fixed slot | Well inside the step budget. A slow calendar never holds a step. |
+| 32 | Question writing and rubric | **One model call at lesson time for all three questions. Each free-text rubric has 2 to 4 expected points; partial means at least one point but not all** | One call keeps the step count low and writes questions against the reading the learner has just seen. Bands score 1, 0.5 and 0. |
+| 33 | mem0 recall bound | **Up to 8 facts per call** | Enough to carry a topic's misconceptions and the standing preferences without crowding the prompt. |
+| 34 | mem0 recall timeout | **3 seconds**, then topic-keyed recall from Postgres | ADR 0013. Recall degrades, it never blocks. |
+| 35 | Quiet hours conversation exemption | **15 minutes** from the learner's inbound message | ADR 0014. Long enough for grading through one retry, short enough that a reply to an old message is still held. |
+| 36 | Missed cutoff | **The end of the local day on which a session's check-in was first delivered** | Added on 2026-11-21 with the ADR 0011 amendment. A snooze or a hold does not move the cutoff. Snoozes are recorded separately, so Phase 4 can exclude them if it chooses. Recorded only; nothing in Phase 3 acts on it. |
+| 37 | End-course confirmation window | **10 minutes** | Added on 2026-11-21 with the ADR 0011 amendment. Long enough to read the warning and reply, short enough that a stray "yes" hours later cannot end a course. |
+
+### Consequences of this amendment
+
+Fifteen further values chosen from reasoning rather than measurement: thirteen accepted as one set, and parameters 36 and 37 added later the same day. The most exposed is parameter 23, which rests on a per-session cost estimate that no real course has tested. Parameters 24, 25, 28 and 37 shape what the learner experiences and will want tuning after the first course. Parameters 26, 27 and 30 are structural. Parameter 27's dependency on course-planner v2 is settled, since v2 keeps `scheduled_day` as the study-day index.

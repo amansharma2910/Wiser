@@ -124,3 +124,13 @@ first course.
 implementation.** This ADR names the models, not the identifier strings,
 because a wrong identifier is a configuration error this ADR already requires
 to fail loudly within one run, and guessing one here would plant it.
+
+## Amendment, 2026-11-21: a separate running budget
+
+ADR 0012 splits each course's spend into two scopes. The planning scope keeps
+the 2 USD ceiling this ADR describes. A run scope, created at approval,
+carries every Phase 3 session, quiz and memory extraction call under its own
+3 USD ceiling (ADR 0006 parameter 23). The ceiling mechanism, enforcement
+before dispatch, and the ledger are unchanged. A run budget breach pauses the
+course rather than a planner session, and that path belongs to the session
+engine.
