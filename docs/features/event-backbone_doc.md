@@ -46,8 +46,10 @@ Three commits, in this order, and the order is the point:
 2. **The claim** commits on its own, with a lease. A crash here leaves the
    batch claimed rather than rolling the claim away, which is what makes
    recovery after lease expiry observable at all.
-3. **The outcome** commits atomically: outbox rows, follow-up timers, event
-   completion and the run record together. A run that dies partway leaves no
+3. **The outcome** commits atomically: outbox rows, domain writes, follow-up
+   timers, event completion and the run record together. Since Phase 3 the
+   domain writes are applied before the timers, so a run that cancels a
+   course's timers and sets a replacement keeps the replacement. A run that dies partway leaves no
    half-applied state, and the retry gets a fresh run ID, fresh idempotency
    keys, and produces exactly one outbound message in total.
 
@@ -65,6 +67,13 @@ live run cannot cause double processing, because no second run can acquire
 the lock.
 
 ### Quiet hours, computed twice
+
+**One exception since Phase 3 (ADR 0014).** A reply queued within 15 minutes
+of the learner's own message (`OutboundMessage.in_reply_to_at`) is sent
+inside the window and flagged `quiet_hours_exempt` on its outbox row. The
+sender claims only flagged rows while the window is open, and the post-send
+assertion accepts them. Anything Wiser starts on its own, a check-in above
+all, is still held.
 
 The window is evaluated in the configured local timezone, so it follows the
 wall clock across a DST change rather than drifting.

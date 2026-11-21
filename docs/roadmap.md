@@ -125,6 +125,25 @@ is actually built.
 whose output is scripted or synthesised, so nothing in it says whether a real
 syllabus is any good. Prompt quality is unmeasured until manual test 11.
 
+### Implementation state of Phase 3
+
+The four checkboxes stay unticked until release-mode flips the plans to
+`shipped`. All four plans stay `approved`. Built 2026-11-21, against ADRs 0011
+to 0015 and ADR 0006 Part 4.
+
+| Item | State |
+| :---- | :---- |
+| session-engine v2, M1 to M19, S1 to S3 | All implemented |
+| quiz-engine, M1 to M14 with S3, S1, S2, S4 | All implemented |
+| memory-layer, M1 to M12 with S1, S2, S3 | All implemented |
+| slot-picker, M1 to M12 with S1, S2, S3 | All implemented |
+| Could requirements | None built; none was needed to close a criterion |
+| Acceptance criteria SE, QE, ML, SP (72) | 64 automated. Manual only: SE-AC-25 (latency), QE-AC-10 (cost) and QE-AC-12 (grader gate), ML-AC-13 (restore drill), SP-AC-16 (next-slots output). SE-AC-23 (recap) is implemented without its own test. SE-AC-19 is the unchanged planner and handler suites passing through the router |
+| Automated tests | 875 passing, up from 539 before course-planner v2: 120 contract cases for the two new adapters, about 100 Phase 3 unit cases, and about 45 Phase 3 integration cases |
+| Import contracts | Seven kept: SP-M11 and ML-AC-10 are new, and `wiser.session` joins the M13, M3 and M1 sources |
+| Schema | Migration 0004: six tables, columns on `courses` and `outbox` |
+| Remaining before ship | Manual tests 16 to 27, the confirmed grading labels, a Google OAuth client and live API checks for Google and mem0. Nothing is blocked on code |
+
 ## Business Objective Coverage
 
 | Objective | Status | Evidence |
@@ -180,12 +199,13 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 1 has no outstanding engineering work. Phase 2 has one piece:
-course-planner v2 (item 12), plus the open defect in item 11. Items 1 to 7
+No phase has outstanding engineering work. Course-planner v2 (item 12) and
+the defect in item 11 are done, and Phase 3 (item 14) is built. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
-Phase 2 and is blocked on two keys. Item 9 stays unscheduled. Item 14 opens
-Phase 3: planning is complete and every Phase 3 decision is locked, and
-implementation waits on item 12, then item 8, in that order.
+Phase 2 and is blocked on two keys; the user chose on 2026-11-21 to build
+Phase 3 before it rather than wait for the keys. Every remaining item is a
+manual run against real vendors, then release-mode. Item 9 stays
+unscheduled.
 
 1. **Create the accounts.** A Telegram bot via BotFather, then send it
    `/start` once from the allowlisted account, because a bot cannot message a
@@ -283,7 +303,19 @@ implementation waits on item 12, then item 8, in that order.
     and green against fakes. Plan a course over Telegram and confirm the
     syllabus shows no `**`, `---` or `-` bullets, with blank lines between
     sections and `•` for subtopics. Passing flips the fix plan to `verified`.
-14. **Phase 3 (M3, learning loop): planning complete, all decisions locked; implementation starts after item 12, then item 8.**
+14. **Phase 3 (M3, learning loop): built 2026-11-21; manual tests 16 to 27 and release are next.**
+    **Built** on `feat/learning-loop` in commits 7992460, e416d92, 195f06b
+    and 1c6afc0, after course-planner v2: the router, the session machine,
+    the quiz engine, the memory layer and the slot picker, with hand-rolled
+    Google Calendar and mem0 adapters behind ports. 875 tests pass. What is
+    open: every Phase 3 manual test (they need the real gateway, mem0, a
+    Google OAuth client and a Fernet key), a person confirming the 20 labels
+    in backend/evals/grading_set.json before the QE-AC-12 gate is run, and
+    live confirmation of the Google and mem0 API assumptions listed in the
+    slot-picker and memory-layer feature docs. Deviations, all recorded in
+    the feature docs: free-form questions are told from chatter by rule
+    rather than a model, LangGraph is not used inside session steps, and
+    preferences are recognised by a phrase pattern.
     Interviewed 2026-11-21 on branch `feat/learning-loop`, with architecture
     settled the same day in ADRs 0011 to 0015 and the Phase 3 amendment to
     ADR 0006 (parameters 23 to 37), QA defined, and four tracking plans
@@ -337,9 +369,19 @@ implementation waits on item 12, then item 8, in that order.
 | 0012 | Separate spend budgets for planning (2 USD) and running (3 USD) a course, from an estimate of 0.10 to 0.14 USD per session uncached. A run breach pauses the course. | accepted | session-engine |
 | 0013 | Learner facts recorded in Postgres with mem0 as a recall index called with `infer: false`, so every model call stays in the ledger. Course file entries upserted by marker. PRD 7.2 met by the log and backups rather than git, a recorded deviation. Amended 2026-11-21: if mem0 needs the account's own model key, one is supplied, with its embedding spend outside the ledger as a recorded deviation. | accepted, amended | memory-layer |
 | 0014 | Replies to the learner's own message within 15 minutes are exempt from quiet hours. Check-ins and anything Wiser starts are always held. A recorded deviation from PRD 5.2's literal wording. | accepted | session-engine |
+| 0016 | Course-planner v2: a keyword prefilter sends short intake replies that mention days to the extraction slot; the minutes call reports active days and weekly totals, divided in code; `estimated_days` read as study days, with calendar length derived. | accepted | course-planner |
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
+
+- 2026-11-21: Phase 3 built: session-engine v2, quiz-engine, memory-layer and
+  slot-picker, plus the Must fixes a crawl against the plans found missing
+  (the reported log, explanations that worked, fact redaction, question
+  source items, re-ask once, study day and week, review formats). Feature
+  docs written for all four; DOCUMENTATION.md, the course-planner and
+  event-backbone docs updated for the router, the quiet hours exemption and
+  the worker's write order. 875 tests pass. Plans stay `approved` until
+  release-mode.
 
 - 2026-11-21: Course-planner v2 built. Active days per week is captured from
   any intake reply without a new question, stored on the course (migration

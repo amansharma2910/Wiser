@@ -91,6 +91,14 @@ collect_intake ──> estimate ──> research (one topic per run) ──> dra
                            revise ──> draft (version + 1) <--------+
 ```
 
+Since Phase 3, `commit_course` also copies `chat_id`, the run budget scope
+and the run ceiling onto the course, and enqueues a continuation owned by the
+session engine (`{owner: session, purpose: start}`) in the same commit. That
+continuation is the whole hand-off: the session engine schedules the first
+check-in, and the planner learns nothing about sessions. The confirmation
+message now says the first check-in will follow, instead of promising a later
+phase.
+
 `await_length_choice` and `await_approval` are the two steps that end a run
 without enqueueing a continuation, because what they are waiting for is a
 person. Everything else chains.
@@ -223,16 +231,26 @@ A handler constructed with no planner behaves exactly as Phase 1 did. That is
 not a convenience: it is what lets a worker be built with no vendor credential
 at all, and it is what CP-AC-16 asserts has not changed.
 
+### Ownership since Phase 3
+
+The router in `worker/handler.py` (ADR 0011 decision 1) now decides which
+machine owns an event before the planner sees it. `takes` claims only
+continuations whose `owner` is `planner` or missing, and text reaches the
+planner first only while `has_open_session` is true. With no planner session
+and no live course, text still reaches the planner, which starts a course on
+`/setup` or a classified request and otherwise hands it to Phase 1.
+
 ### DomainWrite (`models.py`)
 
-A closed set of seven ops, dispatched through `_DOMAIN_WRITERS` in
-`repository.py`. An unrecognised op raises, failing the run loudly rather than
+A closed set of ops (seven for the planner, twenty-two with Phase 3's),
+dispatched through `_DOMAIN_WRITERS` in `repository.py`. An unrecognised op raises, failing the run loudly rather than
 dropping a write.
 
 ### Planner (`planner/service.py`)
 
 ```python
 def context(outcome, **kwargs) -> PlannerContext
+async def has_open_session(ctx) -> bool
 async def takes(event, ctx) -> bool
 async def handle(event, ctx, *, now) -> bool
 async def finish(ctx, *, now) -> None
@@ -260,7 +278,7 @@ CP-AC-9 pass.
 | M10 | `Handler.handle` is async; `Worker._execute` awaits it |
 | M11 | Every domain write is keyed on the session rather than the run |
 | M12 | `planner/graph.py`, rebuilt per step, no checkpointer |
-| M13 | `_abandon`, `CANCEL_TIMERS` |
+| M13 | `_abandon`, `CANCEL_TIMERS` (filtered to the `planner` kind since ADR 0011) |
 | M14 | Every persisted model result goes through `gateway.structured` |
 | M15 | Fourteen events in `telemetry/base.py` |
 | M16 | One `budget_scope` per session, carried onto the course row |

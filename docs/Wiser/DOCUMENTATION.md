@@ -1,7 +1,9 @@
 # Wiser Documentation
 
-Last updated: 2026-11-20, after the Phase 2 implementation: the model
-gateway, the material researcher and the course planner.
+Last updated: 2026-11-21, after the Phase 3 implementation: the session
+engine, quiz engine, memory layer and slot picker, with course-planner v2
+built first. Phase 3 is built but unshipped, and nothing in it has run
+against the real vendors yet.
 
 Wiser is an always-on learning agent for a single user. One short topic
 becomes a planned course, and the agent keeps the learner on track over
@@ -74,18 +76,31 @@ backend/src/wiser/
                        markdown.py, files.py, schemas.py, prompts.py,
                        copy.py, graph.py
 
+  session/             Phase 3, ADR 0011. service.py (the session machine),
+                       state.py (routing, schedule and Leitner arithmetic),
+                       slots.py (the slot picker), memory.py (recall, sync,
+                       forget), entries.py (course file entries by marker),
+                       prompts.py, schemas.py, copy.py
+  calendar/            Phase 3, ADR 0015. base.py (the port), google.py,
+                       tokens.py (Fernet), fake.py
+  memory/              Phase 3, ADR 0013. base.py (the port), mem0.py, fake.py
+  cli_learning.py      Phase 3 operator commands, registered by cli.py
+
   verify.py            assisted live verification against the real Bot API
-  faults.py            deliberate crash points for manual tests 6, 7 and 15
+  faults.py            deliberate crash points for manual tests 6, 7, 15
+                       and 24
 ```
 
 ```
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
-                               0002_planned_course.py, 0003_active_days.py
+                               0002_planned_course.py, 0003_active_days.py,
+                               0004_learning_loop.py
+backend/evals/                 the hand-labelled grading set for grade-eval
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
 
-Seventy-one Python modules, 12,436 lines of source and 8,596 lines of tests. The three Phase 2 packages are shared layers, not modules: they sit
+90 Python modules, 18,712 lines of source and 12,435 lines of tests. The Phase 2 and Phase 3 packages are shared layers, not modules: they sit
 below `api`, `scheduler`, `worker` and `sender` in the dependency map and
 never import any of them.
 
@@ -108,6 +123,7 @@ keep a later split a Compose change rather than a rewrite.
 | pydantic-settings | 2.16.3 | Environment configuration |
 | httpx | 0.28.1 | Outbound HTTP to Telegram, Resend, PostHog, OpenRouter and Exa. Async |
 | langgraph | 1.2.23 | Phase 2, ADR 0007. Orchestrates inside one planner step, with no checkpointer |
+| cryptography | 50.0.2 | Phase 3, ADR 0015. Fernet encryption of the stored calendar refresh token. Brings cffi 2.1.1 and pycparser 3.12 |
 
 Development only: pytest 9.2.0, pytest-asyncio 1.5.0, ruff 0.17.5,
 import-linter 2.16.
@@ -115,15 +131,18 @@ import-linter 2.16.
 Managed by uv with a committed lockfile (ADR 0006), so a rebuild months from
 now resolves the same versions.
 
-**There is still no vendor SDK.** PostHog, Resend, Telegram, OpenRouter and
-Exa are all hand-rolled on httpx, each behind a protocol with a fake beside
+**There is still no vendor SDK.** PostHog, Resend, Telegram, OpenRouter,
+Exa, mem0 and Google Calendar are all hand-rolled on httpx, each behind a protocol with a fake beside
 it. Every one of them is a handful of HTTP calls, and a thin adapter is
 cheaper than a dependency plus its transitive tree.
 
 LangGraph is the one framework-scale dependency, and ADR 0007 is candid that
-it does little in Phase 2: a planner step is prepare, call, shape. It is
-adopted now so Phase 3's branching session flow arrives against code that
-anticipated it. Notably, its Postgres checkpointer is **not** used: it runs on
+it does little in Phase 2: a planner step is prepare, call, shape. It was
+adopted so Phase 3's branching session flow would arrive against code that
+anticipated it, but the session machine turned out not to need it: its steps
+are a single call each, and the branching is routing, which is a plain
+command table and state check (ADR 0011 decision 7 permits LangGraph within a
+step but does not require it). Notably, its Postgres checkpointer is **not** used: it runs on
 psycopg, which would contradict ADR 0002's asyncpg discipline, and it commits
 on its own schedule inside a transaction the worker already owns.
 
@@ -150,16 +169,17 @@ and as automated test case 24.
                         v
       ingest, transport, repository, db, config, clock, logging,
       models, quiet_hours, debounce, ids, outbox_state, state_keys,
-      backoff, planner, research, gateway
+      backoff, planner, research, gateway, session
                         |
                         v
-   channels / telemetry / alerts / gateway / research (ports)
+   channels / telemetry / alerts / gateway / research /
+   calendar / memory (ports)
                         |
                         v
                      Postgres
 ```
 
-Five contracts hold:
+Seven contracts hold:
 
 1. **AC-23**: `api`, `scheduler`, `worker` and `sender` are independent.
 2. **Shared layers never import a module.** The arrow points one way only.
@@ -169,11 +189,14 @@ Five contracts hold:
    adapter, and it injects it.
 4. **M3** (Phase 2): the processing core never imports `gateway.openrouter`.
 5. **M1** (Phase 2): the processing core never imports `research.exa`.
+6. **SP-M11** (Phase 3): the processing core never imports `calendar.google`.
+7. **ML-AC-10** (Phase 3): the processing core never imports `memory.mem0`.
 
-The last three are the same rule applied to three vendors, and they are the
+`wiser.session` is in the processing-core source list of every vendor
+contract. The last five are the same rule applied to five vendors, and they are the
 reason a Phase 5 WhatsApp channel, a different model provider or the Octen
 search fallback are each an added implementation rather than a change to any
-caller. All five run in pre-commit, in CI, and as static test cases.
+caller. All seven run in pre-commit, in CI, and as static test cases.
 
 ## Setup and Run Instructions
 
@@ -254,6 +277,11 @@ drain procedure.
 | `wiser spend --days 30` | Model spend by day and by course, with an unpriced-call count |
 | `wiser research --concept X --topic T` | One research pass, printing every decision, reason and relative score |
 | `wiser plan-course --concept X` | A whole course end to end with no Telegram, driving the real worker |
+| `wiser connect-calendar` | The loopback OAuth flow for Google free and busy times; stores the refresh token encrypted. `--generate-key` prints a `WISER_TOKEN_ENCRYPTION_KEY` |
+| `wiser disconnect-calendar` | Revokes the token at Google and deletes it, even if the revoke fails |
+| `wiser next-slots` | The next seven check-in picks with their source. Manual test 16 |
+| `wiser grade-eval` | The labelled grading set through the real grader; exits non-zero below 17 of 20. Manual test 17 |
+| `wiser run-session` | Brings the next check-in forward and drives one session at the terminal |
 
 `wiser delete-webhook --drop-pending` exists but discards queued updates.
 Never use it during a drain.
@@ -354,7 +382,7 @@ genuinely new pattern in the phase:
                                                    |
                                    one transaction |
                                                    v
-             outbox + timers + domain writes + events done + run
+             outbox + domain writes + timers + events done + run
                                                    |
                             a continuation event ──+──> back into events
 ```
@@ -374,7 +402,7 @@ outside the system stays visible in the data rather than inferred.
 | A burst produces one run, not several | Debounce on the newest pending event | `debounce.ready_to_claim` |
 | Only one run at a time | `pg_try_advisory_lock` on a dedicated connection | `db.Database.advisory_lock` |
 | A crashed run loses nothing and duplicates nothing | Claim commits alone with a lease; the outcome commits atomically | `worker.service.Worker` |
-| Nothing sends at 02:00 | Quiet hours gate at queue time and again at send time | `quiet_hours`, `sender.service` |
+| Nothing Wiser starts sends at 02:00 | Quiet hours gate at queue time and again at send time. Since ADR 0014, a reply queued within 15 minutes of the learner's own message is exempt, flagged on the outbox row, and the only send permitted inside the window | `quiet_hours`, `worker.service`, `sender.service` |
 | No run holds the lock for longer than 120 seconds | One bounded step per run, a step deadline the gateway honours, and `asyncio.timeout` around the step body | `planner.service.Planner` |
 | A course cannot spend past its ceiling | Checked before dispatch, against a ledger that commits separately | `gateway.service.ModelGateway` |
 | A step that runs twice produces one result | Every domain write keyed on the session rather than the run | `repository.apply_domain_write` |
@@ -434,8 +462,8 @@ record, always.
 
 ### Schema
 
-Four backbone tables from ADR 0001, one operational table, and seven from
-Phase 2.
+Four backbone tables from ADR 0001, one operational table, seven from
+Phase 2 and six from Phase 3.
 
 | Table | Holds |
 | :---- | :---- |
@@ -450,6 +478,11 @@ Phase 2.
 | `syllabus_versions` | Every version offered, superseded rather than edited |
 | `read_list_items` | Verified reading with its extract, decision, reason and judge. Phase 3 writes quizzes from this text |
 | `model_calls` | The append-only spend ledger. The one table written outside the run transaction |
+| `learning_sessions` | Phase 3. One row per study day's session, with its step, planned date, first delivery, missed flag and outcome. One open session per course, by partial unique index |
+| `quiz_questions`, `quiz_answers` | Each question with its format, answer key, rubric and source read list item; each answer with its band, score, study day and week, grading attempts and any dispute |
+| `review_state` | Leitner box, due date, last band and last format per topic |
+| `learner_facts` | Misconceptions, explanations that worked and preferences. The record; mem0 holds a searchable copy, with sync and delete state as columns |
+| `calendar_connections` | The single Fernet-encrypted refresh token and whether a reconnect was requested |
 
 Two Phase 1 columns were added in migration 0002: `events.available_at`, which
 gives the retry path its backoff, and the widened `events.source` check
@@ -461,9 +494,14 @@ earlier course was planned as if the learner studied daily, so its dates do
 not move. `courses.estimated_days` now means study days, and calendar length
 is derived from the two.
 
+Migration 0004 (Phase 3) adds those six tables, and to `courses` the chat to
+message, a pause reason and timestamp, the run budget scope and ceiling, the
+pending end request, the end time and the days paused for spend. `outbox`
+gains `quiet_hours_exempt` (ADR 0014).
+
 ### Deliberate crash points
 
-Four manual procedures need the process to die at an exact moment that cannot
+Five manual procedures need the process to die at an exact moment that cannot
 be hand-timed:
 
 | Point | Window |
@@ -472,12 +510,13 @@ be hand-timed:
 | `crash_before_commit` | Between the claim commit and the outcome commit |
 | `crash_mid_step` | Between a model call returning and the step committing, which is the window the separately committed spend row creates |
 | `crash_after_markdown` | Between the course file being written and the commit, which is the window ADR 0010's write ordering creates |
+| `crash_after_memory_sync` | Between mem0 confirming an add and the fact's synced mark committing (Phase 3) |
 
 The last two prove something the first two cannot. `crash_before_commit`
 cannot reach the spend ledger, because the ledger commits on its own, and it
 cannot reach the file, because the file is written later in the step.
 
-`WISER_FAULT_INJECTION` provides all four. They call `os._exit`, which skips every cleanup path,
+`WISER_FAULT_INJECTION` provides all five. They call `os._exit`, which skips every cleanup path,
 so they stand in for SIGKILL rather than for a graceful shutdown. The default
 is off, an armed process logs a CRITICAL line at startup, and `.env.example`
 keeps the line commented out.
@@ -573,7 +612,25 @@ A handler built with no planner behaves exactly as Phase 1's did, and a
 characterisation suite written against the synchronous version asserts that
 the five Phase 1 behaviours are byte-identical after the conversion.
 
-### What Phase 3 inherits
+### Phase 3: the learning loop
+
+Built 2026-11-21 against ADRs 0011 to 0015. A router in the handler gives
+every event one owner: a continuation by its `owner` field, a timer by its
+kind, and text to the planner while a planner session is open, else to the
+session engine while a course is live, else to the planner (which may start a
+course) and then Phase 1. Approval hands off by enqueueing a session-owned
+continuation in the same commit as the course.
+
+The session engine follows the planner's step machine: a Postgres record per
+session, one bounded step per run, every durable change a domain write. Each
+model call (lesson, questions, grading, free-form answers) is its own step
+with a deadline, spending on the course's run budget. The worker now applies
+domain writes before a run's own timers, so a run that cancels a course's
+timers and sets a replacement keeps it. The feature docs carry the detail:
+docs/features/session-engine_doc.md, quiz-engine_doc.md, memory-layer_doc.md
+and slot-picker_doc.md.
+
+### What Phase 3 inherited
 
 - A step machine that already spreads slow work across runs, which is what a
   grading or quiz flow will need.
