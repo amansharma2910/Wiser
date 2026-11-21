@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-20, after Phase 2 planning. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Sections are added as each later phase ships.
+Last updated: 2026-11-21, after Phase 3 planning. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -22,6 +22,21 @@ For tests 11 to 15 you additionally need:
 7. An OpenRouter API key with credit on the account, in `.env`. Without it the process refuses to start in production and silently uses a fake in development, so check the startup log before concluding a test passed.
 8. An Exa API key, in `.env`.
 9. Two concepts to learn, prepared in advance: one genuinely narrow, for example "CSS grid layout", and one deliberately too large, for example "machine learning". Test 12 depends on the second being large enough that the agent estimates it above three weeks.
+
+For tests 16 to 27 you additionally need:
+
+10. A Google Cloud project with an OAuth client of the **Desktop app** type, owned by the personal Gmail account whose calendar Wiser reads (ADR 0015 amendment), created with the **Personal** user type if your account offers it, otherwise External and moved to **In production**. Never leave it in Testing: its sign-ins expire after seven days and test 16 step 9 will catch it. The client ID and secret go in `.env`.
+11. `WISER_TOKEN_ENCRYPTION_KEY` in `.env`, generated once and kept. Losing it means connecting the calendar again.
+12. A mem0 API key in `.env`, from an account created at least a day before you test, so that a real memory can be searched. If the account is past mem0's 30 day free period and mem0 requires your own model key, that key must be set up in the mem0 account as the memory-layer plan records, with a spend limit at its provider (ADR 0013 amendment).
+13. A Google Calendar you can edit, so you can create and delete busy blocks during test 16.
+14. The hand-labelled grading set checked into the repository for test 17, and a second person if possible, because a labeller checking their own labels against a grader is weaker evidence.
+15. A third concept, small enough that the agent plans it in **three study days**, for example "reading a nutrition label". Tests 18 to 24 run on this compressed course.
+
+**Phase 3 tests also spend real money**, a few cents per session. The compressed course in test 18 is the main cost. Tests 20 and 21 reuse it.
+
+**The clock offset.** Tests 20 and 22 use `WISER_CLOCK_OFFSET_HOURS`, which makes Wiser behave as if it were that many hours later. Set it in `.env` and restart, exactly as with `WISER_FAULT_INJECTION`. An offset process logs a CRITICAL line at startup, and a production process refuses to start with one set. **Unset it and restart when you finish.**
+
+**Table names.** Phase 3's tables are named at implementation. Where a step below says "the session records" or "the facts table", documentation-mode replaces the description with the exact query once the schema exists.
 
 Commands assume you are at the repository root, which is the directory holding `docker-compose.yml`. "Run on the host" means type it in that shell. This is a monorepo: the backend lives in `backend/`, so commands that are not run through Docker use `uv run --directory backend`, which runs them from inside that project.
 
@@ -364,6 +379,263 @@ This test can run against the fake gateway and cost nothing, except for step 7, 
 
 ---
 
+## Test 16: Calendar Connection and Slot Picking
+
+**Proves:** SP-AC-1, SP-AC-2, SP-AC-3, SP-AC-5, SP-AC-10, SP-AC-11, SP-AC-13, and the token lifetime decision in ADR 0015.
+
+Run this on your laptop or wherever a browser can reach `127.0.0.1` on the machine running the command.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | With no calendar connected, run `docker compose exec app wiser next-slots` | Seven picks, each at 19:00 and each marked as the fixed slot. This is SP-AC-1 |
+| 2 | Run `uv run --directory backend wiser connect-calendar` | A browser opens on Google's consent screen |
+| 3 | Read the permission Google is asking for | It asks only to see your availability (free and busy). It does **not** ask to see, edit or download events. This is SP-AC-11. Anything broader is a failure |
+| 4 | Grant it | The command prints that the calendar is connected and exits |
+| 5 | Run `next-slots` again with nothing booked between 18:00 and 21:00 tomorrow | Tomorrow's pick is 18:00, marked as from the calendar |
+| 6 | Create a busy event tomorrow from 18:00 to 19:00, then run `next-slots` | Tomorrow's pick is 19:00. This is SP-AC-2 |
+| 7 | Change the event to cover 18:00 to 21:00, then run `next-slots` | Tomorrow's pick is 19:00 and marked as the fixed slot, because nothing in the window is free. This is SP-AC-3 |
+| 8 | Query the calendar connection row in Postgres | The stored token is unreadable ciphertext. Search the app logs for the first ten characters of anything resembling a token: nothing. This is SP-AC-10 |
+| 9 | Eight days after step 4, run `next-slots` again | Picks still come from the calendar. If they fall back with a reconnect message, the OAuth app was left in Testing status, which ADR 0015 forbids |
+| 10 | Revoke Wiser's access from your Google account's security page, then run `next-slots` on each of three days | Picks fall back to the fixed slot. Over the three days you receive **exactly one** Telegram message asking you to reconnect, and one alert email. This is SP-AC-5 |
+| 11 | Reconnect, then run `wiser disconnect-calendar` | The command confirms. Wiser no longer appears in your Google account's connected apps, and `next-slots` shows the fixed slot again. This is SP-AC-13 |
+
+**Fails if:** the consent screen asks for more than availability, OR any pick ignores a busy block, OR the token is readable in the database or a log, OR you receive more than one reconnect message, OR picks stop using the calendar within eight days of connecting.
+
+---
+
+## Test 17: Grader Agreement Gate
+
+**Proves:** QE-AC-12, PRD section 8.2. **Release blocking.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Confirm the real gateway is loaded: `docker compose logs app \| grep -i critical` | Nothing about a fake gateway |
+| 2 | Open the hand-labelled set and confirm it has 20 answers, about 7 correct, 7 partial and 6 wrong, across both free-text formats and at least three topics | The labels were written before the grader ever saw them |
+| 3 | Run `docker compose exec app wiser grade-eval` | It prints each answer's human label beside the grader's band and feedback, then a summary |
+| 4 | Read the summary | Agreement on at least **17 of 20**. Note the agreement per band too |
+| 5 | Read every disagreement | For each, decide whether the grader or the label was wrong. If the label was wrong, fix it and rerun. Never fix a label to make the number pass |
+| 6 | Read three feedback texts at random | Each says what was right, what was missing and gives a short explanation, in plain language |
+| 7 | Note the cost printed by the command | Write it down |
+
+**Fails if:** fewer than 17 of 20 agree after honest label review, OR any grader output is a band without feedback, OR the run used a fake gateway.
+
+---
+
+## Test 18: A Compressed Course, End to End
+
+**Proves:** SE-AC-1 to SE-AC-4, SE-AC-13, SE-AC-14, SE-AC-17, SE-AC-18, SE-AC-25 (advisory), QE-AC-1, QE-AC-2, QE-AC-4, ML-AC-1, ML-AC-3, ML-AC-4, and the per-session cost estimate in ADR 0012. The single most important manual test in this phase.
+
+Use your three-study-day concept. With the calendar disconnected, check-ins land at 19:00. To avoid waiting for evenings, the clock offset may be used between days; within a session, use real time.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Confirm no fakes are loaded: `docker compose logs app \| grep -i critical` | Nothing about a fake gateway, fake search or fake memory adapter |
+| 2 | Plan the course from Telegram and `/approve` it | The approval confirms the course. Note the time |
+| 3 | Check the scheduled check-in | Exactly one, on the next study day in your local timezone, at 19:00. Not in the past. This is SE-AC-1 |
+| 4 | When the check-in arrives, read it | It names the day (1 of 3), the topic and about how long it takes, and asks if you are ready. Nothing else follows |
+| 5 | Reply "hmm" | Nothing more is sent. The session waits. This is SE-AC-2 |
+| 6 | Reply "ready" | A short lesson arrives, with a link. Open the link: it is the read list source for this topic. This is SE-AC-3 |
+| 7 | Read the first question | Multiple choice with lettered options |
+| 8 | Answer with the lowercase letter of the right option | Feedback marks it correct, then the next question arrives. The feedback arrives before the next question, never after. This is SE-AC-4 and QE-AC-4 |
+| 9 | For the explain-it-back question, send your answer as **two messages, the second within 3 seconds of the first** (type both, then send them back to back) | One piece of feedback that grades both messages together. This is SE-AC-13. A second message sent more than 3 seconds later is handled separately by design |
+| 10 | For the applied question, give a deliberately half-right answer | Feedback says partly correct, names what was missing, and explains |
+| 11 | Note the time between each free-text answer and its feedback | Write the times down. Under 30 seconds is the target. This is SE-AC-25, advisory |
+| 12 | After the session closes, ask "what is the difference between X and Y?" about the topic | An answer drawn from the reading. Then `/status` shows the session as completed and the next check-in unchanged. This is SE-AC-17 |
+| 13 | Open the markdown course file | One session block and one reported block for day 1, each with a marker. Their scores and dates match the database. This is ML-AC-1 and ML-AC-3 |
+| 14 | Query the facts table | One misconception row from the partial answer in step 10 |
+| 15 | Complete days 2 and 3 the same way | On day 2, the lesson or the feedback takes account of day 1's misconception without being asked. One review of day 1's topic follows day 2's three questions. On day 3, up to two reviews follow: day 2's topic, plus day 1's again only if its review on day 2 was answered wrong |
+| 16 | After day 3 | Exactly one closing message: 3 of 3 sessions completed, the average score, and how each topic stands. This is SE-AC-18 |
+| 17 | Query `runs` for the whole course | Every duration is under 120000 ms. This is SE-AC-14 |
+| 18 | Total the run budget spend and divide by three | Write down the cost per session. ADR 0012 estimated 0.10 to 0.14 USD uncached. A figure far above that is a finding for the ADR, not a test failure |
+
+**Fails if:** a check-in is scheduled in the past, OR anything follows a check-in before "ready", OR a question arrives before the previous feedback, OR two quick messages are graded separately, OR any run exceeds 120 seconds, OR the course file and database disagree, OR the course closes more than once.
+
+---
+
+## Test 19: Commands and Routing During a Course
+
+**Proves:** SE-AC-7 to SE-AC-12, SE-AC-24 (advisory).
+
+Needs a live course with sessions remaining. A fresh compressed course is fine.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | While a quiz question is open, send `/status` | A status reply naming the study day, the open session, the next check-in, and projected against approved end dates. The question stays open, and `/status` was **not** graded as an answer. This is SE-AC-11 |
+| 2 | Still with the question open, send "no, actually let me start over" | Graded as an answer to the open question. The course, the session and your earlier answers are all still there. This is SE-AC-12 |
+| 3 | Send `/stop` | Not an abandon. You get the list of course commands, which names `/endcourse`, and the course is unchanged |
+| 4 | Send `/timer 1` | The Phase 1 timer behaviour, unchanged |
+| 5 | Send `/skip` | The session closes as skipped, and no more of its questions arrive. This is SE-AC-9 |
+| 6 | When the next check-in arrives, send `/later` before replying ready | A new time is confirmed, later today or on the next study day. At that time the check-in arrives again. This is SE-AC-8 |
+| 7 | Send `/pause` | Pause is confirmed |
+| 8 | Set the clock offset forward 48 hours and restart | No check-in arrives during the paused interval. This is SE-AC-7 |
+| 9 | Send `/resume` | Resume is confirmed with the next check-in time. `/status` shows the projected end date moved by the pause length, while the approved end date is unchanged |
+| 10 | Unset the clock offset and restart | No CRITICAL line at startup |
+
+**Fails if:** a command is graded as an answer, OR any reply clears or rewinds the course, OR `/stop` abandons the course, OR a check-in arrives while paused, OR the approved end date changes.
+
+---
+
+## Test 20: Holds, Slides and Reviews Over Time
+
+**Proves:** SE-AC-6, SE-AC-27, QE-AC-8, QE-AC-9.
+
+Uses the clock offset. Needs a course with at least two sessions left and at least one topic already completed.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Let a check-in arrive and do **not** reply | The session stays open |
+| 2 | Set the clock offset forward 24 hours and restart | No second check-in arrives. The open session is still the one waiting. `/status` shows the projected end date one day later and the approved end date unchanged. This is SE-AC-6 |
+| 3 | Reply "ready" and complete the session | It completes normally. The next check-in is scheduled for the next study day after today, not after the original date |
+| 4 | In the next session, count the reviews after the three new questions | At most two. If more topics were due, the rest appear in the following session, oldest first. This is QE-AC-9 |
+| 5 | Answer one review wrong and one right | Feedback for each |
+| 6 | Advance the offset by one day and restart | The topic answered wrong is reviewed again in the next session |
+| 7 | Advance the offset by two days and restart | The topic answered right is reviewed now, not before. This is the Leitner interval in QE-AC-8 |
+| 8 | Query the session records for this course | The session left unanswered in step 1 and started in step 3 has `missed` true. Every session started on the day its check-in first arrived has `missed` false. A session still open and never started has no value. Nothing else about the course changed because of the flag. This is SE-AC-27 |
+| 9 | Unset the offset and restart | No CRITICAL line |
+
+**Fails if:** a second check-in arrives while one is open, OR the approved end date moves, OR more than two reviews appear in one session, OR a review arrives earlier or later than its interval, OR the missed flag disagrees with the day each session was started.
+
+---
+
+## Test 21: Quiet Hours During a Session
+
+**Proves:** SE-AC-16, ADR 0014.
+
+To avoid waiting until 22:00, temporarily set `WISER_QUIET_HOURS_START` to about 20 minutes from now and restart. Restore it at the end.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Start a session so that a quiz question is open when quiet hours begin | The question is open |
+| 2 | Two minutes after quiet hours start, answer the question | Feedback arrives within a minute, inside quiet hours. In the outbox, that row is flagged exempt |
+| 3 | Make grading late: set `WISER_OPENROUTER_BASE_URL` to an unreachable address and restart, answer the next free-text question, wait 16 minutes, then restore the real address and restart | Grading completes after the 15 minute window has passed, so its feedback is **held** until quiet hours end. In the outbox, that row is held and not flagged exempt |
+| 4 | Arrange for a check-in timer to fall due inside quiet hours (offset or a scheduled check-in) | The check-in is held until the window ends. This is never exempt |
+| 5 | Restore `WISER_QUIET_HOURS_START` and restart | Startup shows the normal window |
+
+**Fails if:** feedback to a fresh answer is held overnight, OR a check-in is delivered inside quiet hours, OR any non-exempt row is sent inside the window.
+
+---
+
+## Test 22: Learner Memory and mem0 Outage
+
+**Proves:** ML-AC-4, ML-AC-5, ML-AC-6, ML-AC-7, ML-AC-11, ML-AC-12 (advisory).
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | During a session, send "please use more worked examples" | Acknowledged. A preference row appears in the facts table |
+| 2 | In the mem0 dashboard, find the memory for that preference | Present, with Wiser's fact id in its metadata |
+| 3 | Send `/memory` | A list of what Wiser remembers, by kind. Advisory |
+| 4 | Set the mem0 key in `.env` to an invalid value and restart | Startup succeeds. An invalid key cannot be detected until the first call. (An **empty** key would log a CRITICAL line at startup instead, which is ML-AC-9) |
+| 5 | Complete a session with one wrong answer | The session completes normally. The log shows a memory authorisation error at the first mem0 call, and the new misconception row exists in the facts table, marked unsynced |
+| 6 | Restore the real key and restart, then wait two minutes | The fact is now marked synced, and it appears in the mem0 dashboard exactly once. This is ML-AC-7 |
+| 7 | Check the request log for one mem0 add | It carries `infer: false`. This is ML-AC-5 |
+| 8 | Send `/forget` for the preference from step 1 | It is gone from the facts table and from the mem0 dashboard. Later lessons no longer reflect it. This is ML-AC-11 |
+
+**Fails if:** a session waits on or fails because of mem0, OR a fact is lost or appears twice in mem0, OR any add is sent without `infer: false`, OR a forgotten fact survives in either place.
+
+---
+
+## Test 23: Run Budget Pause and Resume
+
+**Proves:** SE-AC-15, ADR 0012.
+
+Lower `WISER_COURSE_RUN_CEILING_USD` (the setting is named at implementation) to a value just above what the course has already spent, and restart.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Start a session | Within a step or two the ceiling is reached |
+| 2 | Read Telegram | One message says the course is paused because of its running budget, and how to resume |
+| 3 | Check the course row | Status paused, pause reason `spend` |
+| 4 | Query the spend ledger | Every Phase 3 call carries the run scope. None carries the planning scope, and planning spend is unchanged |
+| 5 | Send `/resume` | Resume is confirmed. The raised ceiling is stored on the course, and the session continues where it stopped |
+| 6 | Restore the ceiling setting and restart | Normal startup |
+
+**Fails if:** spend continues past the ceiling, OR any session call lands on the planning scope, OR the session restarts from the beginning after `/resume`.
+
+---
+
+## Test 24: Crash Recovery During a Session
+
+**Proves:** SE-AC-5, QE-AC-7, ML-AC-1, ML-AC-7.
+
+Uses `WISER_FAULT_INJECTION`, exactly as tests 6, 7 and 15 do. **Set it, run the test, then unset it and restart.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Set `WISER_FAULT_INJECTION=crash_mid_step` and restart | CRITICAL at startup |
+| 2 | Reply "ready" to a check-in | The process dies while writing the lesson |
+| 3 | `docker compose up -d app` and wait | Exactly one lesson arrives. Not two |
+| 4 | Answer a free-text question | The process dies during grading |
+| 5 | Restart and wait | Exactly one feedback message. In the database, the answer has exactly one grade. This is QE-AC-7 |
+| 6 | Set `WISER_FAULT_INJECTION=crash_after_markdown`, restart, and finish the session | The process dies after writing the course file |
+| 7 | Restart and wait | The course file has exactly one block for this session, not two. This is ML-AC-1 |
+| 8 | Set `WISER_FAULT_INJECTION=crash_after_memory_sync`, restart, and give a wrong answer | The process dies just after mem0 accepts the fact |
+| 9 | Restart and wait two minutes | The fact appears in the mem0 dashboard **once**, and is marked synced. This is ML-AC-7 |
+| 10 | **Unset `WISER_FAULT_INJECTION` and restart** | No CRITICAL line |
+
+**Fails if:** any message, grade, course file block or mem0 memory is duplicated or lost, OR you leave fault injection armed.
+
+---
+
+## Test 25: Backup and Restore After Phase 3
+
+**Proves:** ML-AC-13, and the restore obligations in ADRs 0010, 0013 and 0015.
+
+Follow test 8's procedure on a course that has completed at least one session and has a calendar connected, then check the extra items below.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Run test 8 steps 1 to the restore | The database and the course file archive restore from the same run |
+| 2 | Compare the facts table row count before and after | Identical |
+| 3 | Open the restored course file | Its session blocks match the restored session records |
+| 4 | Run `wiser next-slots` | Picks come from the calendar, so the restored token decrypts with the production key |
+
+**Fails if:** facts are missing, OR the course file and database disagree after restore, OR the restored token will not decrypt.
+
+---
+
+## Test 26: Ending a Course Early
+
+**Proves:** SE-AC-26, ML-AC-14 (advisory). **Ends the course, so run it last on a course you no longer need.**
+
+Needs a live compressed course with at least one session left, the real gateway, and a preference recorded during the course (send "please use more worked examples" during any session if test 22 removed the earlier one).
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | With a quiz question open, send `/endcourse` | Wiser says what will end and asks you to reply "yes" within 10 minutes to confirm. The question stays open |
+| 2 | Answer the open question normally | The answer is graded as usual. The end request is cancelled, and `/status` shows the course still live |
+| 3 | Between sessions (no question open), send `/endcourse`, wait 11 minutes, then send "yes" | Nothing ends. `/status` shows the course still live. The late "yes" is treated as ordinary chat |
+| 4 | Send `/stop`, then `/abandon` | Each returns the list of course commands, naming `/endcourse`. The course is unchanged |
+| 5 | Make grading slow: set `WISER_OPENROUTER_BASE_URL` to an unreachable address and restart. In the next session, answer a free-text question | You are told feedback is delayed |
+| 6 | Send `/endcourse`, then "yes" | Exactly one closing message, reporting sessions completed against planned and saying a new course can be started |
+| 7 | Restore the real address, restart, and wait two minutes | No feedback for the answer from step 5 ever arrives. No grade row exists for it, and the course file has no entry for it |
+| 8 | Query the course and session records, and the timers | The course is abandoned. The session from step 5 is abandoned, neither completed nor skipped. No pending `session` timer remains for this course. The course file ends with one closing entry |
+| 9 | Send `/status`, then `/endcourse` | No course is running, and there is nothing to end |
+| 10 | Query the facts table | The preference rows from this course are still there |
+| 11 | Plan and approve a new small course, then start its first session | Planning works normally, so the ended course no longer blocks a new one. The first lesson reflects the earlier preference (for example, it leads with a worked example). The previous course's misconceptions are not mentioned. This is ML-AC-14, advisory |
+
+**Fails if:** anything ends without the "yes" reply, OR a "yes" after the window ends the course, OR `/stop` or `/abandon` ends the course, OR feedback, a grade or a course file entry appears for the in-flight answer after the ending, OR a `session` timer survives for the ended course, OR a new course cannot be planned afterwards.
+
+---
+
+## Test 27: Fire-Time Re-Check of a Picked Slot
+
+**Proves:** SP-AC-15. **Release blocking** since 2026-11-21, when the re-check became a Must.
+
+Needs a live course with the calendar connected, and a check-in already scheduled for this evening from the calendar (check with `/status` in the morning). Uses real time, not the clock offset, because the calendar's busy times are real.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | In the morning, send `/status` and note this evening's check-in time, for example 18:00 | The time is inside 18:00 to 21:00 |
+| 2 | Create a busy event covering that time and the next hour (for example 18:00 to 19:00), leaving later time in the window free | Nothing changes yet. The pick was made earlier, so it still names 18:00 |
+| 3 | Wait until the noted time | No check-in arrives at the busy time |
+| 4 | Wait until the busy event ends | The check-in arrives at the first free fit after it, 19:00 in the example. The log shows a re-check pick that moved the check-in |
+| 5 | On the next study day, after the morning pick, create a busy event covering the whole 18:00 to 21:00 window | No free fit exists, so the check-in arrives at its planned time, as specified. It is never moved past 21:00 or into quiet hours |
+| 6 | Delete both test events | Later picks return to normal |
+
+**Fails if:** the check-in arrives inside a busy block that existed when it fired while a later free fit was available, OR a re-check moves a check-in outside the window or into quiet hours, OR the check-in never arrives.
+
+---
+
 ## Reporting a Failure
 
 When a test fails, record all of the following, because delivery bugs are often not reproducible from the symptom alone:
@@ -381,3 +653,13 @@ For tests 11 to 15, also record:
 8. The course ID, and whether the Postgres rows and the markdown file agreed.
 9. For a planning failure, the planner state and which step it stopped on.
 10. Whether the startup log named a fake gateway or a fake search adapter. A Phase 2 test that ran against a fake proves nothing about the real vendors, and this is the easiest way for one of these tests to pass for the wrong reason.
+
+For tests 16 to 27, also record:
+
+11. Whether the clock offset or fault injection was set, and their values.
+12. The session and question in progress, and which step it was at.
+13. For a calendar failure, the source of each pick from `wiser next-slots`, and whether a reconnect message was sent.
+14. For a memory failure, the facts table's synced and unsynced counts, and whether the mem0 key was valid at the time.
+15. Whether the startup log named any fake adapter. As in Phase 2, a test that ran against a fake proves nothing about the real vendors.
+16. For an ending failure (test 26), whether an end request was pending, when it was made, and the course and session statuses afterwards.
+17. For a re-check failure (test 27), the planned time from the morning `/status`, the busy blocks at fire time, and the source and `moved` value of each pick in the log.
