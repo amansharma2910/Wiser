@@ -12,7 +12,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-
 from zoneinfo import ZoneInfo
 
 from wiser.models import (

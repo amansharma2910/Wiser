@@ -417,9 +417,10 @@ class TestFactRedaction:
     @pytest.mark.parametrize(
         "secret",
         [
-            "sk-or-v1-abcdefghijklmnopqrstuvwxyz012345",  # secret-scan:allow  a fake, for the redaction test
-            "GOCSPX-abcdefghijklmnopqrstu",  # secret-scan:allow  a fake, for the redaction test
-            "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh",  # secret-scan:allow  a fake, for the redaction test
+            # Fakes, for the redaction test.
+            "sk-or-v1-abcdefghijklmnopqrstuvwxyz012345",  # secret-scan:allow
+            "GOCSPX-abcdefghijklmnopqrstu",  # secret-scan:allow
+            "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh",  # secret-scan:allow
         ],
     )
     def test_secrets_are_redacted(self, secret):

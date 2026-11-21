@@ -41,6 +41,12 @@ from support.sessions import (
 pytestmark = pytest.mark.integration
 
 
+def read_file(path) -> str:
+    """A blocking read in an async test, kept behind a helper as in the
+    planner suite: the course file is kilobytes, read once."""
+    return Path(path).read_text()
+
+
 @pytest.fixture
 def worker(db, settings, clock, telemetry, alerter, planner, sessions) -> Worker:
     return Worker(
@@ -87,7 +93,7 @@ class TestCase8ACompressedCourse:
             )
             == 3
         )
-        content = Path(course["markdown_path"]).read_text()
+        content = read_file(course["markdown_path"])
         reported = content.split("## Reported to the learner")[1]
         assert reported.count("Session ") == 3
         assert "Course closed: 3 of 3" in reported
