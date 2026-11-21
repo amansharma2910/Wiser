@@ -2,7 +2,7 @@
 type: implementation_plan
 feature: session-engine
 version: 1
-status: approved
+status: superseded
 unplanned: false
 linear_issue: null
 created: 2026-11-21
