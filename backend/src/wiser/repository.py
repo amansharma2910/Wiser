@@ -1637,6 +1637,7 @@ def _as_review(row: asyncpg.Record) -> ReviewState:
         box=row["box"],
         due_date=row["due_date"],
         last_band=GradeBand(row["last_band"]) if row["last_band"] else None,
+        last_format=row["last_format"],
     )
 
 
@@ -1647,13 +1648,34 @@ async def review_states(conn: asyncpg.Connection, course_id: int) -> list[Review
     return [_as_review(row) for row in rows]
 
 
+async def last_miss_feedback(
+    conn: asyncpg.Connection, course_id: int, topic_position: int
+) -> str | None:
+    """Memory-layer M6. The feedback on the latest wrong or partial answer on
+    a topic, recorded as an explanation that worked once a review of it is
+    answered correct."""
+    return await conn.fetchval(
+        """
+        select a.feedback from quiz_answers a
+        join quiz_questions q on q.id = a.question_id
+        join learning_sessions s on s.id = q.session_id
+        where s.course_id = $1 and q.topic_position = $2 and a.band in ('wrong', 'partial')
+          and a.feedback is not null
+        order by a.graded_at desc, a.id desc
+        limit 1
+        """,
+        course_id,
+        topic_position,
+    )
+
+
 async def topic_reading(
     conn: asyncpg.Connection, course_id: int, topic_position: int
 ) -> list[asyncpg.Record]:
     """The verified reading a session teaches from, never refetched (M4)."""
     return await conn.fetch(
         """
-        select r.url, r.title, r.extract, r.extract_truncated
+        select r.id, r.url, r.title, r.extract, r.extract_truncated
         from read_list_items r
         join topics t on t.id = r.topic_id
         where r.course_id = $1 and t.position = $2 and r.decision = 'accepted'
@@ -1906,9 +1928,9 @@ async def _write_save_questions(conn, payload: dict[str, Any], *, now: datetime)
             """
             insert into quiz_questions (
                 session_id, position, topic_position, format, is_review, prompt, options,
-                answer_key, rubric, reference, grounded, created_at
+                answer_key, rubric, reference, grounded, created_at, source_item_id
             )
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             on conflict (session_id, position) do nothing
             """,
             payload["session_id"],
@@ -1923,6 +1945,7 @@ async def _write_save_questions(conn, payload: dict[str, Any], *, now: datetime)
             question.get("reference") or "",
             question.get("grounded", False),
             now,
+            question.get("source_item_id"),
         )
 
 
@@ -1959,7 +1982,7 @@ async def _write_save_grade(conn, payload: dict[str, Any], *, now: datetime) -> 
         """
         update quiz_answers
         set band = $2, score = $3, feedback = $4, graded_via = $5, graded_at = $6,
-            grading_attempts = $7
+            grading_attempts = $7, study_day = $8, study_week = $9
         where question_id = $1 and band is null
         """,
         payload["question_id"],
@@ -1969,6 +1992,8 @@ async def _write_save_grade(conn, payload: dict[str, Any], *, now: datetime) -> 
         payload["graded_via"],
         now,
         payload.get("grading_attempts", 0),
+        payload.get("study_day"),
+        payload.get("study_week"),
     )
 
 
@@ -1983,11 +2008,14 @@ async def _write_dispute_grade(conn, payload: dict[str, Any], *, now: datetime) 
 async def _write_save_review_state(conn, payload: dict[str, Any], *, now: datetime) -> None:
     await conn.execute(
         """
-        insert into review_state (course_id, topic_position, box, due_date, last_band, updated_at)
-        values ($1, $2, $3, $4, $5, $6)
+        insert into review_state (
+            course_id, topic_position, box, due_date, last_band, updated_at, last_format
+        )
+        values ($1, $2, $3, $4, $5, $6, $7)
         on conflict (course_id, topic_position) do update
         set box = excluded.box, due_date = excluded.due_date,
-            last_band = excluded.last_band, updated_at = excluded.updated_at
+            last_band = excluded.last_band, updated_at = excluded.updated_at,
+            last_format = coalesce(excluded.last_format, review_state.last_format)
         """,
         payload["course_id"],
         payload["topic_position"],
@@ -1995,6 +2023,7 @@ async def _write_save_review_state(conn, payload: dict[str, Any], *, now: dateti
         _jsonable_date(payload.get("due_date")),
         payload.get("last_band"),
         now,
+        payload.get("last_format"),
     )
 
 

@@ -73,6 +73,24 @@ class TestCase8ACompressedCourse:
         assert telemetry.count(Event.COURSE_COMPLETED) == 1
         bodies = await outbox_bodies(db)
         assert sum("That is the end of" in b for b in bodies) == 1
+        # Quiz-engine M7 and M4, memory-layer M2.
+        assert (
+            await db.fetchval(
+                "select count(*) from quiz_answers where study_day is null or study_week is null"
+            )
+            == 0
+        )
+        assert (
+            await db.fetchval(
+                "select count(*) from quiz_questions where topic_position = 1 "
+                "and source_item_id is not null"
+            )
+            == 3
+        )
+        content = Path(course["markdown_path"]).read_text()
+        reported = content.split("## Reported to the learner")[1]
+        assert reported.count("Session ") == 3
+        assert "Course closed: 3 of 3" in reported
         assert len(model_client.calls_for(str(TaskSlot.QUIZ_GRADING))) == 6
         # SE-AC-20: every event is in the taxonomy, and no property carries
         # content, whatever the call site passed.

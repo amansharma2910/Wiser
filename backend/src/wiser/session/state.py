@@ -256,3 +256,16 @@ def grade_choice(answer: str, options: list[str], answer_key: str) -> GradeBand 
     if chosen is None:
         return None
     return GradeBand.CORRECT if chosen == key else GradeBand.WRONG
+
+
+# Memory-layer M10 and PRD section 7.1. Facts never contain secrets or keys.
+_SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_-]{16,}|GOCSPX-[A-Za-z0-9_-]{16,}|m0-[A-Za-z0-9]{16,}|"
+    r"\d{6,12}:[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16}|[A-Za-z0-9_\-]{40,})"
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Key-shaped strings are replaced before a fact is stored. Anything
+    shorter is learner data and is kept, but never logged or emitted."""
+    return _SECRET.sub("[redacted]", text)

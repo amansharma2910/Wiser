@@ -784,6 +784,7 @@ class ReviewState:
     box: int
     due_date: date | None
     last_band: GradeBand | None = None
+    last_format: str | None = None
 
 
 @dataclass(frozen=True)

@@ -136,6 +136,7 @@ source_modules = [
     "wiser.ingest",
     "wiser.transport.polling",
     "wiser.transport.drain",
+    "wiser.session",
     "wiser.repository",
 ]
 forbidden_modules = ["wiser.channels.telegram"]
@@ -154,6 +155,7 @@ source_modules = [
     "wiser.planner",
     "wiser.research.service",
     "wiser.gateway.service",
+    "wiser.session",
     "wiser.repository",
 ]
 forbidden_modules = ["wiser.gateway.openrouter"]
@@ -167,6 +169,7 @@ source_modules = [
     "wiser.planner",
     "wiser.research.service",
     "wiser.gateway.service",
+    "wiser.session",
     "wiser.repository",
 ]
 forbidden_modules = ["wiser.research.exa"]

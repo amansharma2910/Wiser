@@ -103,6 +103,9 @@ def upgrade() -> None:
             rubric         jsonb       not null default '[]'::jsonb,
             reference      text        not null default '',
             grounded       boolean     not null default false,
+            -- Quiz-engine M4: the read list item a question was written from,
+            -- so Phase 4 can drop a skip-band source's questions.
+            source_item_id bigint      references read_list_items (id) on delete set null,
             asked_at       timestamptz,
             created_at     timestamptz not null default now(),
             unique (session_id, position)
@@ -122,6 +125,9 @@ def upgrade() -> None:
             score            numeric(3, 2),
             feedback         text,
             graded_via       text        check (graded_via in ('rule', 'model')),
+            -- Quiz-engine M7: the weekly trend is a query, never a model output.
+            study_day        integer,
+            study_week       integer,
             graded_at        timestamptz,
             grading_attempts integer     not null default 0,
             disputed_at      timestamptz,
@@ -141,6 +147,8 @@ def upgrade() -> None:
             box            integer     not null check (box between 1 and 4),
             due_date       date,
             last_band      text        check (last_band in ('correct', 'partial', 'wrong')),
+            -- Quiz-engine M9: the next review uses a different format.
+            last_format    text,
             updated_at     timestamptz not null default now(),
             primary key (course_id, topic_position)
         )

@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 
 SECTION_HEADING = "## Sessions"
+# Memory-layer M2. What was reported to the learner, as PRD section 5.3 names.
+REPORTED_HEADING = "## Reported to the learner"
 
 
 class EntryError(Exception):
@@ -45,7 +47,7 @@ def check_markers(content: str) -> None:
             raise EntryError("a course file marker closes before it opens")
 
 
-def upsert(content: str, *, kind: str, key: str, body: str) -> str:
+def upsert(content: str, *, kind: str, key: str, body: str, section: str = SECTION_HEADING) -> str:
     """The file with this entry replaced or appended. Pure, so the same
     inputs give byte-identical output, which is what makes a retry safe."""
     check_markers(content)
@@ -55,10 +57,14 @@ def upsert(content: str, *, kind: str, key: str, body: str) -> str:
         head, rest = content.split(start, 1)
         _, tail = rest.split(end, 1)
         return f"{head}{block}{tail}"
+    if section in content:
+        # Appended at the end of its own section, before the next heading.
+        head, rest = content.split(section, 1)
+        following = rest.find("\n## ")
+        body_part, tail = (rest, "") if following < 0 else (rest[:following], rest[following:])
+        return f"{head}{section}{body_part.rstrip()}\n\n{block}\n{tail}"
     base = content.rstrip("\n")
-    if SECTION_HEADING not in base:
-        base = f"{base}\n\n{SECTION_HEADING}\n"
-    return f"{base}\n\n{block}\n"
+    return f"{base}\n\n{section}\n\n{block}\n"
 
 
 def count_blocks(content: str, *, kind: str, key: str) -> int:

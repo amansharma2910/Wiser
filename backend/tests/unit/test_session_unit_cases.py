@@ -33,6 +33,7 @@ from wiser.session.state import (
     next_box,
     parse_command,
     projected_end,
+    redact_secrets,
     review_due,
     session_topic,
     topic_last_session,
@@ -408,3 +409,39 @@ class TestTheTokenCipher:
     def test_no_key_is_an_error(self):
         with pytest.raises(TokenCipherError):
             TokenCipher("")
+
+
+class TestFactRedaction:
+    """Memory-layer M10. Key-shaped strings never reach a fact."""
+
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            "sk-or-v1-abcdefghijklmnopqrstuvwxyz012345",  # secret-scan:allow  a fake, for the redaction test
+            "GOCSPX-abcdefghijklmnopqrstu",  # secret-scan:allow  a fake, for the redaction test
+            "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh",  # secret-scan:allow  a fake, for the redaction test
+        ],
+    )
+    def test_secrets_are_redacted(self, secret):
+        assert secret not in redact_secrets(f"my key is {secret} ok")
+
+    def test_ordinary_text_is_kept(self):
+        text = "Thinks Postgres takes advisory locks automatically."
+        assert redact_secrets(text) == text
+
+
+class TestReportedSection:
+    """Memory-layer M2. Reported entries land in their own section."""
+
+    def test_two_sections_stay_apart(self):
+        content = entries.upsert("# C\n", kind="session", key="1", body="s1")
+        content = entries.upsert(
+            content, kind="reported", key="a", body="- r1", section=entries.REPORTED_HEADING
+        )
+        content = entries.upsert(content, kind="session", key="2", body="s2")
+        content = entries.upsert(
+            content, kind="reported", key="b", body="- r2", section=entries.REPORTED_HEADING
+        )
+        sessions, reported = content.split(entries.REPORTED_HEADING)
+        assert "s1" in sessions and "s2" in sessions
+        assert "r1" in reported and "r2" in reported and "s2" not in reported

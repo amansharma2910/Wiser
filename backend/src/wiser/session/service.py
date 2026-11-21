@@ -70,6 +70,7 @@ from wiser.repository import (
     course_scores,
     course_subtopics,
     course_topics,
+    last_miss_feedback,
     latest_graded_answer,
     learning_sessions,
     live_course,
@@ -98,6 +99,7 @@ from wiser.session.state import (
     is_ready,
     is_reserved,
     local_date,
+    redact_secrets,
     missed,
     next_box,
     parse_command,
@@ -692,11 +694,14 @@ class SessionEngine:
         async with self._db.acquire() as conn:
             states = await review_states(conn, course.id)
         due, _ = due_reviews(states, today, cap=self._settings.review_cap_per_session)
+        by_topic = {state.topic_position: state for state in states}
         reviews = [
             {
                 "topic_position": position,
                 "title": titles.get(position, ""),
-                "format": QuestionFormat.EXPLAIN_BACK.value,
+                # Quiz-engine M9: a different format from the topic's
+                # previous review, alternating between the free-text two.
+                "format": _review_format(by_topic[position].last_format),
                 "reading": await self._reading(course.id, position),
             }
             for position in due
@@ -725,6 +730,12 @@ class SessionEngine:
         grounded_topics = {topic} if reading else set()
         grounded_topics |= {r["topic_position"] for r in reviews if r["reading"]}
         questions = _validated(written, topic=topic, reviews=due, grounded=grounded_topics)
+        sources = {topic: reading, **{r["topic_position"]: r["reading"] for r in reviews}}
+        for question in questions:
+            items = sources.get(question["topic_position"]) or []
+            # Quiz-engine M4: the item it was written from, or none for a
+            # question written from the lesson alone.
+            question["source_item_id"] = items[0]["id"] if items else None
         session_id = await self._session_id(session)
         ctx.outcome.writes.append(
             DomainWrite(
@@ -773,9 +784,13 @@ class SessionEngine:
             return
         if question.format is QuestionFormat.MULTIPLE_CHOICE:
             band = grade_choice(text, question.options or [], question.answer_key)
-            if band is None:
+            if band is None and session.data.get("reasked") != position:
+                # Quiz-engine M5: re-asked once, then graded wrong by rule.
+                session.data["reasked"] = position
+                self._touch(ctx)
                 self._reply(ctx, say.UNREADABLE_CHOICE, inbound_at)
                 return
+            band = band or GradeBand.WRONG
             self._save_answer(
                 ctx,
                 {
@@ -927,6 +942,8 @@ class SessionEngine:
                     "feedback": feedback_text,
                     "graded_via": via,
                     "grading_attempts": session.step_attempts,
+                    "study_day": session.session_index,
+                    "study_week": (session.session_index - 1) // max(course.active_days, 1) + 1,
                 },
             )
         )
@@ -964,17 +981,10 @@ class SessionEngine:
                 answer_id=answer_id,
                 now=now,
             )
-        if worked.strip() and band is not GradeBand.CORRECT:
-            self._write_fact(
-                ctx,
-                kind=FactKind.WORKED_EXPLANATION,
-                fact=worked.strip(),
-                topic=question.topic_position,
-                answer_id=None,
-                now=now,
-            )
         if question.is_review:
-            await self._update_review(ctx, question.topic_position, band, now=now)
+            await self._update_review(
+                ctx, question.topic_position, band, now=now, review_format=question.format.value
+            )
         await self._advance(ctx, now=now)
 
     async def _advance(self, ctx: SessionContext, *, now: datetime) -> None:
@@ -1010,21 +1020,50 @@ class SessionEngine:
             )
 
     async def _update_review(
-        self, ctx: SessionContext, topic: int, band: GradeBand, *, now: datetime
+        self,
+        ctx: SessionContext,
+        topic: int,
+        band: GradeBand,
+        *,
+        now: datetime,
+        review_format: str | None = None,
     ) -> None:
         course = ctx.course
         assert course is not None  # noqa: S101  checked by the caller
         async with self._db.acquire() as conn:
             states = {state.topic_position: state for state in await review_states(conn, course.id)}
+            missed_before = await last_miss_feedback(conn, course.id, topic)
         current = states.get(topic)
+        if (
+            band is GradeBand.CORRECT
+            and current is not None
+            and current.last_band in {GradeBand.WRONG, GradeBand.PARTIAL}
+            and missed_before
+        ):
+            # Memory-layer M6. A topic reviewed correct after an earlier miss:
+            # the earlier feedback's explanation is one that worked.
+            self._write_fact(
+                ctx,
+                kind=FactKind.WORKED_EXPLANATION,
+                fact=missed_before[:300],
+                topic=topic,
+                answer_id=None,
+                now=now,
+            )
         box = next_box(current.box if current else 1, band)
         today = local_date(now, self.tz)
         intervals = self._settings.review_intervals_days
         due = review_due(today, box, intervals)
-        self._save_review(ctx, topic, min(box, len(intervals)), due, band)
+        self._save_review(ctx, topic, min(box, len(intervals)), due, band, review_format)
 
     def _save_review(
-        self, ctx: SessionContext, topic: int, box: int, due, band: GradeBand | None
+        self,
+        ctx: SessionContext,
+        topic: int,
+        box: int,
+        due,
+        band: GradeBand | None,
+        review_format: str | None = None,
     ) -> None:
         course = ctx.course
         assert course is not None  # noqa: S101  checked by the caller
@@ -1037,6 +1076,7 @@ class SessionEngine:
                     "box": box,
                     "due_date": due.isoformat() if due else None,
                     "last_band": band.value if band else None,
+                    "last_format": review_format,
                 },
             )
         )
@@ -1129,6 +1169,13 @@ class SessionEngine:
             key=str(session.session_index),
             body=_session_entry(session, titles, status, total_score, asked, self.tz),
         )
+        verdict = f"{total_score:g} of {asked}" if status is LearningStatus.COMPLETED else "skipped"
+        self._report(
+            ctx,
+            f"session-{session.session_index}",
+            f"Session {session.session_index} closed: {verdict}.",
+            now=now,
+        )
 
         closed = await self._closed_count(course.id) + 1
         if status is LearningStatus.COMPLETED:
@@ -1218,6 +1265,12 @@ class SessionEngine:
             f"- Skipped: {len(skipped)}",
             kind="course",
         )
+        self._report(
+            ctx,
+            "closing",
+            f"Course closed: {len(completed)} of {course.estimated_days} sessions completed.",
+            now=now,
+        )
         self._say(
             ctx,
             say.course_completed(
@@ -1290,6 +1343,12 @@ class SessionEngine:
             f"- Ended early with /endcourse\n"
             f"- Sessions completed: {completed} of {course.estimated_days}",
             kind="course",
+        )
+        self._report(
+            ctx,
+            "closing",
+            f"Course ended early: {completed} of {course.estimated_days} sessions completed.",
+            now=now,
         )
         self._set_course(
             ctx, status=CourseStatus.ABANDONED.value, ended_at=now, end_requested_at=None
@@ -1459,6 +1518,7 @@ class SessionEngine:
             Event.COURSE_PAUSED_BY_LEARNER,
             {"course_id": course.id, "session_open": ctx.session is not None},
         )
+        self._report(ctx, f"pause-{now:%Y%m%dT%H%M%S}", "Paused by the learner.", now=now)
         self._reply(ctx, say.paused(), inbound_at)
 
     async def _resume(self, ctx: SessionContext, *, inbound_at: datetime, now: datetime) -> None:
@@ -1508,6 +1568,9 @@ class SessionEngine:
                 next_at = pick.at.astimezone(self.tz)
             else:
                 next_at = pending["due_at"].astimezone(self.tz)
+        self._report(
+            ctx, f"resume-{now:%Y%m%dT%H%M%S}", f"Resumed after a {reason} pause.", now=now
+        )
         self._reply(ctx, say.resumed(next_at, ceiling=ceiling), inbound_at)
 
     async def _later(self, ctx: SessionContext, *, inbound_at: datetime, now: datetime) -> None:
@@ -1593,7 +1656,7 @@ class SessionEngine:
                     "course_id": course.id if course else None,
                     "topic_position": topic,
                     "kind": kind.value,
-                    "fact": fact,
+                    "fact": redact_secrets(fact),
                     "source_answer_id": answer_id,
                 },
             )
@@ -1791,6 +1854,7 @@ class SessionEngine:
             rows = await topic_reading(conn, course_id, topic)
         return [
             {
+                "id": row["id"],
                 "url": row["url"],
                 "title": row["title"],
                 "extract": (row["extract"] or "")[: self._settings.extract_max_chars],
@@ -1835,8 +1899,26 @@ class SessionEngine:
             merged.append(current)
         return merged
 
+    def _report(self, ctx: SessionContext, key: str, text: str, *, now: datetime) -> None:
+        """Memory-layer M2. A dated line in the reported log for each session
+        close, the course closing message, and each pause or resume notice."""
+        stamp = now.astimezone(self.tz).strftime("%Y-%m-%d %H:%M")
+        self._write_entry(
+            ctx,
+            key=key,
+            body=f"- {stamp}: {text}",
+            kind="reported",
+            section=entries.REPORTED_HEADING,
+        )
+
     def _write_entry(
-        self, ctx: SessionContext, *, key: str, body: str, kind: str = "session"
+        self,
+        ctx: SessionContext,
+        *,
+        key: str,
+        body: str,
+        kind: str = "session",
+        section: str = entries.SECTION_HEADING,
     ) -> None:
         """ADR 0013 decision 6 and ADR 0010's order: the file first, then the
         commit. A damaged marker raises and fails the run (ML-AC-2)."""
@@ -1846,7 +1928,7 @@ class SessionEngine:
         current = self._files.read_path(course.markdown_path)
         if current is None:
             raise entries.EntryError("the course file is missing")
-        updated = entries.upsert(current, kind=kind, key=key, body=body)
+        updated = entries.upsert(current, kind=kind, key=key, body=body, section=section)
         if updated != current:
             self._files.write_path(course.markdown_path, updated)
 
@@ -1957,6 +2039,12 @@ def _shuffled(options: list[str], key: str, *, seed: str) -> tuple[list[str], st
     order = list(options)
     random.Random(seed).shuffle(order)  # noqa: S311  position only, not security
     return order, letters[order.index(correct)]
+
+
+def _review_format(previous: str | None) -> str:
+    if previous == QuestionFormat.EXPLAIN_BACK.value:
+        return QuestionFormat.APPLIED.value
+    return QuestionFormat.EXPLAIN_BACK.value
 
 
 def _as_question(data: dict[str, Any], session_id: int) -> QuizQuestion:

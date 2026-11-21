@@ -376,6 +376,11 @@ class TestQuizEdges:
         await drive(worker, db, clock, settings=keyed_settings)
         assert await db.fetchval("select count(*) from quiz_answers") == 0
         assert await said(db, "Reply with the letter")
+        # Quiz-engine M5: re-asked once, then graded wrong by rule.
+        await inject(db, clock, "still not sure, the middle?")
+        await drive(worker, db, clock, settings=keyed_settings)
+        row = await db.fetchrow("select band, graded_via from quiz_answers")
+        assert (row["band"], row["graded_via"]) == ("wrong", "rule")
 
     async def test_i_dont_know_is_graded_wrong_with_no_model_call(
         self, db, keyed_settings, clock, worker, model_client, search_adapter
@@ -471,6 +476,25 @@ class TestQuizEdges:
         assert (state["box"], state["last_band"]) == (1, "wrong")
         reviews = await db.fetchval("select count(*) from quiz_questions where is_review")
         assert reviews == 1
+        # Session 4 reviews topic 1 again in a different format (quiz-engine
+        # M9), answered correct after the miss: an explanation that worked
+        # (memory-layer M6).
+        clock.advance(days=1)
+        await reach_checkin(worker, db, clock, keyed_settings)
+        await run_session(
+            worker,
+            db,
+            clock,
+            keyed_settings,
+            model_client,
+            topic=2,
+            reviews=[1],
+            review_bands=("correct",),
+        )
+        prompt = str(model_client.calls_for(str(TaskSlot.QUIZ_QUESTIONS))[-1]["messages"])
+        assert "(format: applied)" in prompt
+        worked = await db.fetchrow("select * from learner_facts where kind = 'worked_explanation'")
+        assert worked is not None and worked["topic_position"] == 1
 
     async def test_a_dispute_is_recorded_next_to_the_grade(
         self, db, keyed_settings, clock, telemetry, worker, model_client, search_adapter
