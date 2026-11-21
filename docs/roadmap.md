@@ -27,10 +27,10 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 - [ ] model-gateway: OpenRouter client with per-task model configuration, Claude as default (plan: v1, status: approved)
 - [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, approval gate, and active days per week (plan: v2, status: draft)
 - [ ] material-researcher: Exa search adapter with fetch-and-relevance link verification before a link reaches the read list (plan: v1, status: approved)
-- [ ] session-engine: Lesson and reading delivery at each scheduled check-in (plan: none, status: not_started)
-- [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats with rubric grading and spaced repetition (plan: none, status: not_started)
-- [ ] memory-layer: Markdown course state files plus hosted mem0 for learner facts (plan: none, status: not_started)
-- [ ] slot-picker: Calendar-aware check-in scheduling with fixed-slot fallback and quiet hours (plan: none, status: not_started)
+- [ ] session-engine: Stepwise Telegram sessions at each check-in, reading-led lesson, open until answered with a sliding schedule, pause, snooze, skip, free-form questions, /endcourse and a recorded missed flag (plan: v2, status: approved)
+- [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats from stored reading, three-band grading, Leitner reviews riding on sessions (plan: v1, status: approved)
+- [ ] memory-layer: Session and reported logs in the markdown course file, hosted mem0 for misconceptions, effective explanations and preferences (plan: v1, status: approved)
+- [ ] slot-picker: Google Calendar free and busy check-in slots in a preferred window, fixed-slot fallback, CLI loopback OAuth (plan: v1, status: approved)
 - [ ] nudge-policy: Configurable escalating nudge cadence with policy ID logging and pause after three missed days (plan: none, status: not_started)
 - [ ] weekly-replan: Automatic weekly re-plan and Telegram summary, applied only after approval (plan: none, status: not_started)
 - [ ] material-verifier: On-request three-band source grading with core idea summary and confirmed alternatives (plan: none, status: not_started)
@@ -132,6 +132,8 @@ syllabus is any good. Prompt quality is unmeasured until manual test 11.
 
 Both remain Not Started after Phase 1, and both remain Not Started after Phase 2 ships. That is the correct reading rather than a gap: completion and a quiz trend need a course that runs, which is M3.
 
+As of 2026-11-21 both objectives have a tracking plan whose north star is the objective itself, the first in the project. Three definitions were settled in metrics-mode. Completion counts sessions completed by the approved end date extended only by spend-pause days, so a system fault never counts against the learner, with eventual completion reported alongside. The trend uses every graded answer, with new-question and review halves always shown, because later topics are harder. A week is a study week, a block of sessions equal to active days per week, so slides and pauses cannot empty the final week. A course shorter than two study weeks has no trend, which includes the compressed course in manual test 18.
+
 Measurement coverage by milestone:
 
 | Milestone | Tracking plan | North star | Status |
@@ -140,6 +142,10 @@ Measurement coverage by milestone:
 | M2 | docs/metrics/model-gateway_tracking_plan.md | Accounted-call rate, target 100% | draft, same gate |
 | M2 | docs/metrics/material-researcher_tracking_plan.md | Grounded-topic rate, target 90% | draft, same gate |
 | M2 | docs/metrics/course-planner_tracking_plan.md | Usable-course rate, a per-course verdict | draft, same gate |
+| M3 | docs/metrics/session-engine_tracking_plan.md | Course completion rate by the effective end date, target 70% | draft, same gate |
+| M3 | docs/metrics/quiz-engine_tracking_plan.md | Quiz score trend, final study week minus week one, target above zero | draft, same gate |
+| M3 | docs/metrics/memory-layer_tracking_plan.md | Misconception resolution rate, provisional target 60% | draft, same gate |
+| M3 | docs/metrics/slot-picker_tracking_plan.md | Same-day start rate by slot source, 70% and calendar no worse than fixed | draft, same gate |
 
 All twenty-six M2 events are instrumented in code as of 2026-11-20, behind the
 same ADR 0004 adapter, and an integration test asserts that none of them
@@ -172,9 +178,12 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Neither Phase 1 nor Phase 2 has outstanding engineering work. Items 1 to 7
+Phase 1 has no outstanding engineering work. Phase 2 has one piece:
+course-planner v2 (item 12), plus the open defect in item 11. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
-Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
+Phase 2 and is blocked on two keys. Item 9 stays unscheduled. Item 14 opens
+Phase 3: planning is complete and every Phase 3 decision is locked, and
+implementation waits on item 12, then item 8, in that order.
 
 1. **Create the accounts.** A Telegram bot via BotFather, then send it
    `/start` once from the allowlisted account, because a bot cannot message a
@@ -259,10 +268,53 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
     so this now sits ahead of item 8's release. Next is architecture-mode,
     which owns open questions 1 and 3 (detection in short replies, and what
     `estimated_days` means once calendar and study days differ).
+    **Added 2026-11-21 from the Phase 3 architecture review, resolved the
+    same day:** v2 M3 redefined `scheduled_day` as a calendar day, but the
+    Phase 3 session engine needs the study-day index, because a sliding
+    schedule moves calendar dates. The user decided that `scheduled_day`
+    stays the study-day index, with calendar dates derived for display. v2
+    M3 and its success criterion 2 are clarified in place, and the ADR 0011
+    amendment records it. v2's architecture review inherits this as a
+    constraint, not an open question.
 13. **Verify the Telegram Markdown fix on the live bot.** Applied 2026-11-21
     and green against fakes. Plan a course over Telegram and confirm the
     syllabus shows no `**`, `---` or `-` bullets, with blank lines between
     sections and `•` for subtopics. Passing flips the fix plan to `verified`.
+14. **Phase 3 (M3, learning loop): planning complete, all decisions locked; implementation starts after item 12, then item 8.**
+    Interviewed 2026-11-21 on branch `feat/learning-loop`, with architecture
+    settled the same day in ADRs 0011 to 0015 and the Phase 3 amendment to
+    ADR 0006 (parameters 23 to 37), QA defined, and four tracking plans
+    written, all `draft` on the PostHog gate, with a shared review seven days
+    after the first course's approved end date or 45 days after ship. Plans:
+    docs/plans/implementation_plan_session-engine_2.md (the spine, v1
+    superseded), and quiz-engine, memory-layer and slot-picker at v1, all
+    `approved`. 72 acceptance criteria across SE-AC (27), QE-AC (15), ML-AC
+    (14) and SP-AC (16), and manual tests 16 to 27, including the
+    release-blocking grader gate (test 17, 17 of 20) and a compressed
+    three-study-day course (test 18). Full PRD scope, including Google
+    Calendar and hosted mem0. Choices made in discovery: stepwise sessions,
+    reading-led lessons with a labelled generated fallback, three questions
+    per session (one per format), sessions open until answered with a
+    sliding schedule against an immutable approved end date, Leitner reviews
+    (1, 2, 4, 8 days) riding on sessions, three-band grading scored 1, 0.5
+    and 0, CLI loopback OAuth for the calendar, a preferred-window slot
+    rule, and pause, snooze, skip and free-form questions as controls.
+    **Decisions locked by the user on 2026-11-21, after metrics-mode:**
+    `/endcourse` with a confirmation reply ends a course early (session-engine
+    v2); "missed" is defined now as a recorded flag that nothing in Phase 3
+    acts on (v2, chosen over deferring); picks are made at scheduling time
+    and slot-picker S1, the fire-time re-check, is promoted to Must, so
+    SP-AC-15 blocks release; every Should item in the four plans is committed
+    to the build, with its criterion still advisory unless promoted; if mem0
+    needs the account's own model key after its free period, one is supplied
+    and its embedding spend sits outside the OpenRouter ledger (ADR 0013
+    amendment, chosen over falling back to Postgres recall); the calendar
+    account is a personal Gmail account (ADR 0015 amendment); and the PRD is
+    updated to v1.7 to match the ADRs. **One fact still to confirm:**
+    whether mem0 needs that key, and how it accepts one, when the account is
+    created. **Sequencing, confirmed:** course-planner v2 (item 12) first,
+    then Phase 2's real-vendor tests (item 8) against v2, then Phase 3
+    implementation.
 
 ## Architecture Decisions
 
@@ -273,13 +325,28 @@ Phase 2 and is blocked on two keys. Item 9 stays unscheduled.
 | 0003 | Out-of-band alerts. Originally a Telegram bot; amended 2026-11-18 to email, because ADR 0005 made Telegram the primary channel and destroyed the independence the alert path required. | accepted, amended | event-backbone |
 | 0004 | PostHog Cloud for product analytics. Amends ADR 0001's single-datastore consequence; Postgres stays authoritative. Corrected 2026-11-20: its claim that a `pg_dump` restore recovers everything did not survive ADR 0010. | accepted, amended | event-backbone |
 | 0005 | Telegram Bot API as the primary channel, replacing WhatsApp through Unipile. Both transports implemented, with the webhook drain as the recovery path. | accepted | event-backbone |
-| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. Amended 2026-11-20 with Part 3, fifteen Phase 2 parameters plus OpenRouter and Exa as vendors. Its obligation to revisit the claim lease was discharged there, not deferred again: the lease stays at 5 minutes because the 120 second step budget caps a run well inside it. | accepted, amended | event-backbone, model-gateway, course-planner, material-researcher |
+| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. Amended 2026-11-20 with Part 3, fifteen Phase 2 parameters plus OpenRouter and Exa as vendors. Its obligation to revisit the claim lease was discharged there, not deferred again: the lease stays at 5 minutes because the 120 second step budget caps a run well inside it. Amended 2026-11-21 with Part 4, Phase 3 parameters 23 to 37 plus mem0, Google Calendar and `cryptography` (36 and 37, the missed cutoff and the end-course confirmation window, added later the same day). | accepted, amended | event-backbone, model-gateway, course-planner, material-researcher, session-engine, quiz-engine, memory-layer, slot-picker |
 | 0007 | Planner execution is a Postgres step machine, one bounded step per run, chained by self-enqueued continuation events rather than timers. LangGraph adopted with no checkpointer, so there is one commit authority. The handler seam becomes async and `RunOutcome` carries domain writes into the existing single transaction. | accepted | course-planner |
-| 0008 | OpenRouter gateway hand-rolled on httpx, default model plus per-task overrides, no fallback model. Provider-reported cost is authoritative. Fails closed in production and uses a fake in development. 2 USD per course ceiling that pauses for explicit resume. Amended 2026-11-20: spend commits in its own transaction, a deliberate exception to ADR 0007, because a ceiling enforced from spend recorded only on success cannot stop a crash loop. The same amendment names the model slots, Sonnet by default and Haiku for reply classification. | accepted, amended | model-gateway |
+| 0008 | OpenRouter gateway hand-rolled on httpx, default model plus per-task overrides, no fallback model. Provider-reported cost is authoritative. Fails closed in production and uses a fake in development. 2 USD per course ceiling that pauses for explicit resume. Amended 2026-11-20: spend commits in its own transaction, a deliberate exception to ADR 0007, because a ceiling enforced from spend recorded only on success cannot stop a crash loop. The same amendment names the model slots, Sonnet by default and Haiku for reply classification. Amended 2026-11-21: ADR 0012 adds a separate running budget. | accepted, amended | model-gateway, session-engine |
 | 0009 | Exa for research, with relevance bands relative to the result set rather than absolute, because the score is query-dependent. Verified content is stored in Postgres so it inherits the existing backup and restore drill. Failure retries on a timer, then proceeds and names the topics with no material. | accepted | material-researcher |
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
+| 0011 | A session machine beside the planner, with an event router above both that assigns every event an owner. Deterministic command table, state-first routing inside a session, every model call (grading included) a step with a deadline, a new `session` timer kind, owner-tagged continuations. LangGraph stays within a step. Records the `scheduled_day` conflict with course-planner v2. Amended 2026-11-21: `/endcourse` with confirmation, the `missed` flag, and `scheduled_day` resolved as the study-day index. | accepted, amended | session-engine, quiz-engine, course-planner |
+| 0012 | Separate spend budgets for planning (2 USD) and running (3 USD) a course, from an estimate of 0.10 to 0.14 USD per session uncached. A run breach pauses the course. | accepted | session-engine |
+| 0013 | Learner facts recorded in Postgres with mem0 as a recall index called with `infer: false`, so every model call stays in the ledger. Course file entries upserted by marker. PRD 7.2 met by the log and backups rather than git, a recorded deviation. Amended 2026-11-21: if mem0 needs the account's own model key, one is supplied, with its embedding spend outside the ledger as a recorded deviation. | accepted, amended | memory-layer |
+| 0014 | Replies to the learner's own message within 15 minutes are exempt from quiet hours. Check-ins and anything Wiser starts are always held. A recorded deviation from PRD 5.2's literal wording. | accepted | session-engine |
+| 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
+
+- 2026-11-21: Phase 3 decisions locked. Session-engine scope change: plan v2
+  adds `/endcourse` with a confirmation reply and a recorded `missed` flag,
+  and supersedes v1. Slot-picker S1 promoted to Must. Every Should in the
+  four Phase 3 plans committed to the build. The `scheduled_day` conflict
+  resolved as the study-day index, clarified in course-planner v2 in place.
+  ADRs 0011, 0013 and 0015 amended, ADR 0006 gains parameters 36 and 37,
+  tracking plans and manual tests updated (tests 26 and 27 added), PRD moved
+  to v1.7. Sequencing confirmed: item 12, then item 8, then Phase 3.
+  Acceptance criteria recounted at 72.
 
 - 2026-11-21: Fix telegram-plan-markdown applied, verification pending a
   live-bot check. The syllabus and the length warning were written in
