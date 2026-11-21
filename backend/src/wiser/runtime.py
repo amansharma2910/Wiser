@@ -19,21 +19,27 @@ from dataclasses import dataclass
 
 from wiser.alerts.base import AlertSender
 from wiser.alerts.service import Alerter
+from wiser.calendar.base import CalendarAdapter
 from wiser.clock import Clock
 from wiser.config import Settings, get_settings
 from wiser.db import Database
 from wiser.factories import (
     build_alert_sender,
+    build_calendar_adapter,
     build_clock,
     build_database,
+    build_memory_adapter,
     build_planner,
+    build_session_engine,
     build_telemetry,
 )
 from wiser.faults import warn_if_configured
 from wiser.gateway.service import ModelGateway
 from wiser.logging import configure_logging, get_logger
+from wiser.memory.base import MemoryAdapter
 from wiser.planner.service import Planner
 from wiser.research.base import SearchAdapter
+from wiser.session.service import SessionEngine
 from wiser.telemetry.base import Telemetry
 
 log = get_logger(__name__)
@@ -53,8 +59,16 @@ class Runtime:
     planner: Planner | None = None
     gateway: ModelGateway | None = None
     search: SearchAdapter | None = None
+    # Phase 3, ADR 0011. Built beside the planner and sharing its gateway.
+    sessions: SessionEngine | None = None
+    calendar: CalendarAdapter | None = None
+    memory: MemoryAdapter | None = None
 
     async def aclose(self) -> None:
+        if self.calendar is not None:
+            await self.calendar.close()
+        if self.memory is not None:
+            await self.memory.close()
         if self.gateway is not None:
             await self.gateway.close()
         if self.search is not None:
@@ -82,7 +96,7 @@ async def build_runtime(
                 "suppressed_window": f"{settings.quiet_hours_start} to {settings.quiet_hours_end}"
             },
         )
-    clock = build_clock()
+    clock = build_clock(settings)
     db = build_database(settings)
     if connect:
         await db.connect()
@@ -105,6 +119,19 @@ async def build_runtime(
         # at the first course.
         runtime.planner, runtime.gateway, runtime.search = build_planner(
             settings, db=db, clock=clock, telemetry=telemetry, alerter=alerter
+        )
+        runtime.calendar = build_calendar_adapter(settings)
+        runtime.memory = build_memory_adapter(settings)
+        runtime.sessions = build_session_engine(
+            settings,
+            db=db,
+            clock=clock,
+            telemetry=telemetry,
+            gateway=runtime.gateway,
+            files=runtime.planner.files,
+            alerter=alerter,
+            calendar=runtime.calendar,
+            memory=runtime.memory,
         )
     return runtime
 

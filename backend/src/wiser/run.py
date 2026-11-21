@@ -56,7 +56,7 @@ async def amain() -> None:
         alerter=runtime.alerter,
         # The composition root injects the planner, which is what keeps the
         # worker free of every vendor the planner reaches for.
-        handler=Handler(runtime.planner).handle,
+        handler=Handler(runtime.planner, runtime.sessions).handle,
     )
     sender = Sender(
         runtime.db,

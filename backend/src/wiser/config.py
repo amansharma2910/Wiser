@@ -9,14 +9,14 @@ non-functional requirements.
 from __future__ import annotations
 
 import functools
-from datetime import time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from wiser.models import TaskSlot
@@ -204,6 +204,49 @@ class Settings(BaseSettings):
     # letting a syllabus lose its tail silently.
     message_chunk_chars: int = 3500
 
+    # -------------------------------------- ADR 0006 Part 4, parameters 23-37
+    # Phase 3. Every value is configuration and the acceptance criteria assert
+    # the configured value, as Parts 2 and 3 established.
+    course_run_ceiling_usd: Decimal = Decimal("3.00")  # 23, ADR 0012
+    checkin_fixed_slot: time = time(19, 0)  # 24
+    checkin_window_start: time = time(18, 0)  # 25
+    checkin_window_end: time = time(21, 0)  # 25
+    review_cap_per_session: int = 2  # 28
+    review_intervals_days: Annotated[list[int], NoDecode] = Field(
+        default_factory=lambda: [1, 2, 4, 8]
+    )  # 29
+    calendar_timeout_seconds: float = 5.0  # 31
+    memory_recall_limit: int = 8  # 33
+    memory_recall_timeout_seconds: float = 3.0  # 34
+    quiet_hours_reply_exemption_minutes: int = 15  # 35, ADR 0014
+    end_course_confirm_minutes: int = 10  # 37
+    # Session-engine S2. A learner returning to a session open longer than
+    # this gets a one-line recap before the pending step.
+    session_recap_gap_hours: int = 4
+    session_step_max_attempts: int = 3
+    memory_sync_batch: int = 10
+    memory_sync_retry_schedule: Annotated[list[int], NoDecode] = Field(
+        default_factory=lambda: [30, 120, 600, 1800]
+    )
+
+    # Vendors. Hosted mem0 (ADR 0013) and Google Calendar (ADR 0015), both
+    # hand-rolled on httpx. An empty key logs CRITICAL at startup and the
+    # session engine degrades to topic-keyed recall and the fixed slot.
+    mem0_api_key: str = ""
+    mem0_base_url: str = "https://api.mem0.ai"
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_oauth_base_url: str = "https://oauth2.googleapis.com"
+    google_auth_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    google_calendar_base_url: str = "https://www.googleapis.com/calendar/v3"
+    # A Fernet key. Losing it means reconnecting the calendar once (SP-AC-5).
+    token_encryption_key: str = ""
+
+    # Dev only. Makes the process behave as if it were this many hours later,
+    # so manual testers can jump days (session-engine QA section). Refused in
+    # production, like fault injection.
+    clock_offset_hours: float = 0.0
+
     # ---------------------------------------------------------- telemetry
     posthog_api_key: str = ""
     posthog_host: str = "https://us.i.posthog.com"
@@ -239,7 +282,14 @@ class Settings(BaseSettings):
             ids.append(int(cleaned))
         return ids
 
-    @field_validator("quiet_hours_start", "quiet_hours_end", mode="before")
+    @field_validator(
+        "quiet_hours_start",
+        "quiet_hours_end",
+        "checkin_fixed_slot",
+        "checkin_window_start",
+        "checkin_window_end",
+        mode="before",
+    )
     @classmethod
     def _coerce_time(cls, value: object) -> time:
         if isinstance(value, str):
@@ -250,6 +300,8 @@ class Settings(BaseSettings):
         "outbox_backoff_schedule",
         "model_retry_schedule",
         "research_retry_schedule",
+        "review_intervals_days",
+        "memory_sync_retry_schedule",
         mode="before",
     )
     @classmethod
@@ -287,6 +339,36 @@ class Settings(BaseSettings):
                 raise ValueError(f"unknown task slot {slot!r}; known slots are {sorted(known)}")
             overrides[slot] = model
         return overrides
+
+    @model_validator(mode="after")
+    def _check_phase_three(self) -> Settings:
+        """SP-AC-9 and SE-AC-22. The first cross-field checks in configuration
+        (ADR 0015 decision 7): each refuses startup with the setting named,
+        because a wrong value here would otherwise surface as a check-in sent
+        at the wrong hour, or a production process living in the future."""
+        if self.clock_offset_hours and self.is_production:
+            raise ValueError("WISER_CLOCK_OFFSET_HOURS must not be set in production")
+        start, end, slot = (
+            self.checkin_window_start,
+            self.checkin_window_end,
+            self.checkin_fixed_slot,
+        )
+        if not start < end:
+            raise ValueError("WISER_CHECKIN_WINDOW_START must be before WISER_CHECKIN_WINDOW_END")
+        if not start <= slot < end:
+            raise ValueError("WISER_CHECKIN_FIXED_SLOT must fall inside the check-in window")
+        quiet = self.quiet_hours
+        if quiet.enabled:
+            probe = datetime(2026, 1, 15, tzinfo=self.tz)
+            if quiet.is_quiet(datetime.combine(probe.date(), slot, tzinfo=self.tz)):
+                raise ValueError("WISER_CHECKIN_FIXED_SLOT falls inside quiet hours")
+            minute = datetime.combine(probe.date(), start, tzinfo=self.tz)
+            finish = datetime.combine(probe.date(), end, tzinfo=self.tz)
+            while minute < finish:
+                if quiet.is_quiet(minute):
+                    raise ValueError("WISER_CHECKIN_WINDOW_START to _END overlaps quiet hours")
+                minute += timedelta(minutes=15)
+        return self
 
     @property
     def tz(self) -> ZoneInfo:

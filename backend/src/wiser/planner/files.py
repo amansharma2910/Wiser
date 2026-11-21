@@ -67,7 +67,22 @@ class CourseFiles:
 
     def write(self, slug: str, content: str) -> Path:
         """Write one course file atomically and return its path."""
-        target = self.path_for(slug)
+        return self.write_path(self.path_for(slug), content)
+
+    def read_path(self, path: Path | str) -> str | None:
+        """Phase 3 reads the file the planner wrote, by its stored path."""
+        try:
+            return Path(path).read_text(encoding="utf-8")
+        except OSError:
+            return None
+
+    def write_path(self, target: Path | str, content: str) -> Path:
+        """The atomic write, by path. ADR 0013 decision 6: session entries
+        are upserted into the planner's file through this same write."""
+        target = Path(target)
+        if self._root.resolve() not in target.resolve().parents:
+            raise CourseFileError(f"{target} is outside the course files directory")
+        slug = target.parent.name
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             handle, temporary = tempfile.mkstemp(

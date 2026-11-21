@@ -50,3 +50,20 @@ class ManualClock:
     def set(self, moment: datetime) -> datetime:
         self._now = moment.astimezone(UTC)
         return self._now
+
+
+class OffsetClock:
+    """Wall clock time shifted by a fixed number of hours. Dev only.
+
+    Session-engine QA: manual testers jump days to exercise reviews, holds,
+    slides and pauses. Every timestamp already comes from the injected clock,
+    so this is a wrapper, not a refactor. Configuration refuses it in
+    production, and startup logs a CRITICAL line when it is set (SE-AC-22).
+    """
+
+    def __init__(self, inner: Clock, *, hours: float) -> None:
+        self._inner = inner
+        self._offset = timedelta(hours=hours)
+
+    def now(self) -> datetime:
+        return self._inner.now() + self._offset

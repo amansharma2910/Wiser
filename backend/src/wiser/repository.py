@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -30,7 +30,13 @@ from wiser.models import (
     EventRecord,
     EventSource,
     EventStatus,
+    FactKind,
+    GradeBand,
     Judge,
+    LearnerFact,
+    LearningSession,
+    LearningStatus,
+    LearningStep,
     MessageReason,
     ModelCallRecord,
     NormalisedUpdate,
@@ -38,8 +44,12 @@ from wiser.models import (
     OversizePath,
     PlannerSession,
     PlannerStep,
+    QuestionFormat,
+    QuizAnswer,
+    QuizQuestion,
     ReadListItem,
     ResearchUsage,
+    ReviewState,
     RunStatus,
     SessionStatus,
     SyllabusStatus,
@@ -377,23 +387,42 @@ async def claim_due_timers(
     )
 
 
-async def cancel_timers(conn: asyncpg.Connection, *, session_id: int, now: datetime) -> int:
+async def cancel_timers(
+    conn: asyncpg.Connection,
+    *,
+    now: datetime,
+    session_id: int | None = None,
+    kind: str | None = None,
+    course_id: int | None = None,
+) -> int:
     """ADR 0007 decision 7. TimerStatus.CANCELLED has existed since the first
     migration and nothing has ever written it. The planner's abandon path in
     M13 is what needs it: a cancelled setup must leave no timer that fires
     into a conversation that ended.
+
+    ADR 0011 decision 5 adds the kind filter. Before it, a planner cancel
+    matched any timer whose payload happened to carry the same session_id,
+    whatever its kind. Session timers are keyed on ``course_id`` instead, so
+    the two machines can never cancel each other's timers.
     """
+    if session_id is None and course_id is None:
+        raise ValueError("cancel_timers needs a session_id or a course_id")
     rows = await conn.fetch(
         """
         update timers
         set status = $1, fired_at = $2
-        where status = $3 and (payload ->> 'session_id')::bigint = $4
+        where status = $3
+          and ($4::text is null or kind = $4)
+          and ($5::bigint is null or (payload ->> 'session_id')::bigint = $5)
+          and ($6::bigint is null or (payload ->> 'course_id')::bigint = $6)
         returning id
         """,
         TimerStatus.CANCELLED.value,
         now,
         TimerStatus.PENDING.value,
+        kind,
         session_id,
+        course_id,
     )
     return len(rows)
 
@@ -449,6 +478,7 @@ async def insert_outbox(
     run_id: uuid.UUID | None,
     correlation_id: str | None,
     now: datetime,
+    quiet_hours_exempt: bool = False,
 ) -> int | None:
     """M10. Nothing sends directly; everything is queued here first.
 
@@ -459,9 +489,10 @@ async def insert_outbox(
         """
         insert into outbox (
             idempotency_key, target, body, reason, status, attempts,
-            send_after, held_for_quiet_hours, run_id, correlation_id, created_at
+            send_after, held_for_quiet_hours, run_id, correlation_id, created_at,
+            quiet_hours_exempt
         )
-        values ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9, $10)
+        values ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9, $10, $11)
         on conflict (idempotency_key) do nothing
         returning id
         """,
@@ -475,20 +506,24 @@ async def insert_outbox(
         run_id,
         correlation_id,
         now,
+        quiet_hours_exempt,
     )
 
 
-async def claim_next_outbox(conn: asyncpg.Connection, *, now: datetime) -> asyncpg.Record | None:
+async def claim_next_outbox(
+    conn: asyncpg.Connection, *, now: datetime, exempt_only: bool = False
+) -> asyncpg.Record | None:
     """M11. Move one row into ``sending`` and return it.
 
     The caller commits this immediately, before the network call, so the
-    ambiguous window spans exactly one round trip.
+    ambiguous window spans exactly one round trip. Inside quiet hours the
+    sender claims only rows ADR 0014 exempted.
     """
     return await conn.fetchrow(
         """
         with ready as (
             select id from outbox
-            where status = $2 and send_after <= $1
+            where status = $2 and send_after <= $1 and ($4 = false or quiet_hours_exempt)
             order by send_after, id
             limit 1
             for update skip locked
@@ -502,6 +537,7 @@ async def claim_next_outbox(conn: asyncpg.Connection, *, now: datetime) -> async
         now,
         OutboxStatus.QUEUED.value,
         OutboxStatus.SENDING.value,
+        exempt_only,
     )
 
 
@@ -577,7 +613,7 @@ async def due_queued_outbox(conn: asyncpg.Connection, *, now: datetime) -> list[
     return await conn.fetch(
         """
         select id, send_after from outbox
-        where status = $1 and send_after <= $2
+        where status = $1 and send_after <= $2 and not quiet_hours_exempt
         order by send_after, id
         """,
         OutboxStatus.QUEUED.value,
@@ -976,6 +1012,15 @@ def _as_course(row: asyncpg.Record) -> CourseRecord:
         oversize_path=OversizePath(row["oversize_path"]) if row["oversize_path"] else None,
         markdown_path=row["markdown_path"],
         active_days=row["active_days"],
+        chat_id=row["chat_id"],
+        paused_at=row["paused_at"],
+        paused_reason=row["paused_reason"],
+        run_scope=row["run_scope"],
+        run_ceiling_usd=row["run_ceiling_usd"],
+        end_requested_at=row["end_requested_at"],
+        ended_at=row["ended_at"],
+        spend_paused_seconds=row["spend_paused_seconds"],
+        approved_at=row["approved_at"],
     )
 
 
@@ -1322,10 +1367,12 @@ async def _write_create_course(conn, payload: dict[str, Any], *, now: datetime) 
             budget_scope, session_id, concept, level, goal, minutes_per_day,
             start_date, estimated_end_date, estimated_days, status,
             over_three_weeks_ack, oversize_path, syllabus_version, markdown_path,
-            approved_at, created_at, updated_at, active_days
+            approved_at, created_at, updated_at, active_days,
+            chat_id, run_scope, run_ceiling_usd
         )
         values (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $15, $16
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $15, $16,
+            $17, $18, $19
         )
         on conflict (session_id) do nothing
         returning id
@@ -1347,6 +1394,12 @@ async def _write_create_course(conn, payload: dict[str, Any], *, now: datetime) 
         now,
         # Courses planned before v2 carry no value, and mean every day.
         int(payload.get("active_days", 7)),
+        # ADR 0011 decision 8 and ADR 0012. Absent from a payload written
+        # before Phase 3, which leaves a course the session engine can still
+        # read but not message until it is given a chat.
+        payload.get("chat_id"),
+        payload.get("run_scope"),
+        Decimal(str(payload["run_ceiling_usd"])) if payload.get("run_ceiling_usd") else None,
     )
     if course_id is None:
         course_id = await conn.fetchval(
@@ -1429,7 +1482,585 @@ async def _write_enqueue_continuation(conn, payload: dict[str, Any], *, now: dat
 
 
 async def _write_cancel_timers(conn, payload: dict[str, Any], *, now: datetime) -> None:
-    await cancel_timers(conn, session_id=payload["session_id"], now=now)
+    await cancel_timers(
+        conn,
+        now=now,
+        session_id=payload.get("session_id"),
+        kind=payload.get("kind"),
+        course_id=payload.get("course_id"),
+    )
+
+
+# ================================================================ Phase 3
+# The session engine, quiz engine, memory layer and slot picker. ADR 0011
+# decision 9 names the tables; every write below is a DomainWrite applied in
+# the run transaction, as the planner's are.
+
+
+def _as_learning_session(row: asyncpg.Record) -> LearningSession:
+    return LearningSession(
+        id=row["id"],
+        course_id=row["course_id"],
+        session_index=row["session_index"],
+        topic_position=row["topic_position"],
+        status=LearningStatus(row["status"]),
+        step=LearningStep(row["step"]),
+        planned_date=row["planned_date"],
+        first_delivered_at=row["first_delivered_at"],
+        started_at=row["started_at"],
+        closed_at=row["closed_at"],
+        missed=row["missed"],
+        slot_source=row["slot_source"],
+        step_attempts=row["step_attempts"],
+        last_error=row["last_error"],
+        data=dict(row["data"] or {}),
+    )
+
+
+async def open_learning_session(conn: asyncpg.Connection, course_id: int) -> LearningSession | None:
+    row = await conn.fetchrow(
+        "select * from learning_sessions where course_id = $1 and status = $2",
+        course_id,
+        LearningStatus.OPEN.value,
+    )
+    return _as_learning_session(row) if row else None
+
+
+async def learning_session_by_index(
+    conn: asyncpg.Connection, course_id: int, session_index: int
+) -> LearningSession | None:
+    row = await conn.fetchrow(
+        "select * from learning_sessions where course_id = $1 and session_index = $2",
+        course_id,
+        session_index,
+    )
+    return _as_learning_session(row) if row else None
+
+
+async def learning_sessions(conn: asyncpg.Connection, course_id: int) -> list[LearningSession]:
+    rows = await conn.fetch(
+        "select * from learning_sessions where course_id = $1 order by session_index",
+        course_id,
+    )
+    return [_as_learning_session(row) for row in rows]
+
+
+def _as_question(row: asyncpg.Record) -> QuizQuestion:
+    return QuizQuestion(
+        id=row["id"],
+        session_id=row["session_id"],
+        position=row["position"],
+        topic_position=row["topic_position"],
+        format=QuestionFormat(row["format"]),
+        is_review=row["is_review"],
+        prompt=row["prompt"],
+        answer_key=row["answer_key"],
+        options=list(row["options"]) if row["options"] is not None else None,
+        rubric=list(row["rubric"] or []),
+        reference=row["reference"],
+        grounded=row["grounded"],
+        asked_at=row["asked_at"],
+    )
+
+
+async def session_questions(conn: asyncpg.Connection, session_id: int) -> list[QuizQuestion]:
+    rows = await conn.fetch(
+        "select * from quiz_questions where session_id = $1 order by position", session_id
+    )
+    return [_as_question(row) for row in rows]
+
+
+def _as_answer(row: asyncpg.Record) -> QuizAnswer:
+    return QuizAnswer(
+        id=row["id"],
+        question_id=row["question_id"],
+        answer=row["answer"],
+        inbound_at=row["inbound_at"],
+        messages_joined=row["messages_joined"],
+        band=GradeBand(row["band"]) if row["band"] else None,
+        score=row["score"],
+        feedback=row["feedback"],
+        graded_via=row["graded_via"],
+        graded_at=row["graded_at"],
+        grading_attempts=row["grading_attempts"],
+        disputed_at=row["disputed_at"],
+    )
+
+
+async def session_answers(conn: asyncpg.Connection, session_id: int) -> dict[int, QuizAnswer]:
+    """Answers keyed by question id."""
+    rows = await conn.fetch(
+        """
+        select a.* from quiz_answers a
+        join quiz_questions q on q.id = a.question_id
+        where q.session_id = $1
+        """,
+        session_id,
+    )
+    return {row["question_id"]: _as_answer(row) for row in rows}
+
+
+async def latest_graded_answer(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
+    """The most recent grade, for a dispute (quiz-engine S1)."""
+    return await conn.fetchrow(
+        """
+        select a.id, a.band, q.format from quiz_answers a
+        join quiz_questions q on q.id = a.question_id
+        join learning_sessions s on s.id = q.session_id
+        where s.course_id = $1 and a.band is not null
+        order by a.graded_at desc, a.id desc
+        limit 1
+        """,
+        course_id,
+    )
+
+
+async def course_scores(conn: asyncpg.Connection, course_id: int) -> list[asyncpg.Record]:
+    """Every graded answer with its session, for the closing summary."""
+    return await conn.fetch(
+        """
+        select s.session_index, q.topic_position, q.is_review, a.score, a.band
+        from quiz_answers a
+        join quiz_questions q on q.id = a.question_id
+        join learning_sessions s on s.id = q.session_id
+        where s.course_id = $1 and a.band is not null
+        order by s.session_index, q.position
+        """,
+        course_id,
+    )
+
+
+def _as_review(row: asyncpg.Record) -> ReviewState:
+    return ReviewState(
+        course_id=row["course_id"],
+        topic_position=row["topic_position"],
+        box=row["box"],
+        due_date=row["due_date"],
+        last_band=GradeBand(row["last_band"]) if row["last_band"] else None,
+    )
+
+
+async def review_states(conn: asyncpg.Connection, course_id: int) -> list[ReviewState]:
+    rows = await conn.fetch(
+        "select * from review_state where course_id = $1 order by topic_position", course_id
+    )
+    return [_as_review(row) for row in rows]
+
+
+async def topic_reading(
+    conn: asyncpg.Connection, course_id: int, topic_position: int
+) -> list[asyncpg.Record]:
+    """The verified reading a session teaches from, never refetched (M4)."""
+    return await conn.fetch(
+        """
+        select r.url, r.title, r.extract, r.extract_truncated
+        from read_list_items r
+        join topics t on t.id = r.topic_id
+        where r.course_id = $1 and t.position = $2 and r.decision = 'accepted'
+        order by r.id
+        """,
+        course_id,
+        topic_position,
+    )
+
+
+def _as_fact(row: asyncpg.Record) -> LearnerFact:
+    return LearnerFact(
+        id=row["id"],
+        kind=FactKind(row["kind"]),
+        fact=row["fact"],
+        course_id=row["course_id"],
+        topic_position=row["topic_position"],
+        mem0_id=row["mem0_id"],
+        synced_at=row["synced_at"],
+        sync_attempts=row["sync_attempts"],
+        forgotten_at=row["forgotten_at"],
+        mem0_deleted_at=row["mem0_deleted_at"],
+        created_at=row["created_at"],
+    )
+
+
+async def facts_for_topic(
+    conn: asyncpg.Connection, *, course_id: int, topic_position: int | None, limit: int
+) -> list[LearnerFact]:
+    """ADR 0013 decision 4's fallback: topic-keyed recall from the record.
+
+    A topic's facts from this course, then preferences from any course
+    (memory-layer S3), newest first, never anything forgotten.
+    """
+    rows = await conn.fetch(
+        """
+        select * from learner_facts
+        where forgotten_at is null
+          and (
+            (course_id = $1 and ($2::int is null or topic_position = $2))
+            or kind = 'preference'
+          )
+        order by (kind = 'preference'), created_at desc, id desc
+        limit $3
+        """,
+        course_id,
+        topic_position,
+        limit,
+    )
+    return [_as_fact(row) for row in rows]
+
+
+async def facts_by_ids(conn: asyncpg.Connection, ids: list[int]) -> list[LearnerFact]:
+    rows = await conn.fetch(
+        "select * from learner_facts where id = any($1::bigint[]) and forgotten_at is null",
+        ids,
+    )
+    return [_as_fact(row) for row in rows]
+
+
+async def all_facts(conn: asyncpg.Connection) -> list[LearnerFact]:
+    rows = await conn.fetch(
+        "select * from learner_facts where forgotten_at is null order by kind, created_at, id"
+    )
+    return [_as_fact(row) for row in rows]
+
+
+async def facts_due_for_sync(
+    conn: asyncpg.Connection, *, now: datetime, limit: int
+) -> list[LearnerFact]:
+    rows = await conn.fetch(
+        """
+        select * from learner_facts
+        where synced_at is null and forgotten_at is null and next_sync_at <= $1
+        order by next_sync_at, id
+        limit $2
+        """,
+        now,
+        limit,
+    )
+    return [_as_fact(row) for row in rows]
+
+
+async def facts_due_for_delete(conn: asyncpg.Connection, *, limit: int) -> list[LearnerFact]:
+    rows = await conn.fetch(
+        """
+        select * from learner_facts
+        where forgotten_at is not null and mem0_id is not null and mem0_deleted_at is null
+        order by forgotten_at, id
+        limit $1
+        """,
+        limit,
+    )
+    return [_as_fact(row) for row in rows]
+
+
+async def calendar_connection(conn: asyncpg.Connection) -> asyncpg.Record | None:
+    return await conn.fetchrow("select * from calendar_connections where id = 1")
+
+
+async def save_calendar_connection(
+    conn: asyncpg.Connection,
+    *,
+    ciphertext: bytes,
+    scope: str,
+    user_type: str | None,
+    now: datetime,
+) -> None:
+    """ADR 0015. A second connection replaces the first: one row, one token."""
+    await conn.execute(
+        """
+        insert into calendar_connections (id, token_ciphertext, scope, user_type, connected_at)
+        values (1, $1, $2, $3, $4)
+        on conflict (id) do update
+        set token_ciphertext = excluded.token_ciphertext, scope = excluded.scope,
+            user_type = excluded.user_type, connected_at = excluded.connected_at,
+            reconnect_requested_at = null
+        """,
+        ciphertext,
+        scope,
+        user_type,
+        now,
+    )
+
+
+async def delete_calendar_connection(conn: asyncpg.Connection) -> bool:
+    return (await conn.execute("delete from calendar_connections where id = 1")) != "DELETE 0"
+
+
+async def next_session_timer(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
+    """The course's next pending check-in timer, for /status and resume."""
+    return await conn.fetchrow(
+        """
+        select id, due_at, payload from timers
+        where status = $1 and kind = 'session' and (payload ->> 'course_id')::bigint = $2
+          and payload ->> 'purpose' in ('checkin', 'reminder')
+        order by due_at
+        limit 1
+        """,
+        TimerStatus.PENDING.value,
+        course_id,
+    )
+
+
+async def checkin_dates(conn: asyncpg.Connection, course_id: int) -> list[datetime]:
+    """When each session's check-in was first delivered, for the weekly quota."""
+    rows = await conn.fetch(
+        "select first_delivered_at from learning_sessions where course_id = $1", course_id
+    )
+    return [row["first_delivered_at"] for row in rows]
+
+
+# ---------------------------------------------------------- Phase 3 writes
+
+_COURSE_STATE_COLUMNS = (
+    "status",
+    "paused_at",
+    "paused_reason",
+    "run_ceiling_usd",
+    "end_requested_at",
+    "ended_at",
+    "spend_paused_seconds",
+)
+
+
+async def _write_save_course_state(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """Only the columns named in the payload change; the planner's are never
+    touched after approval."""
+    columns = [name for name in _COURSE_STATE_COLUMNS if name in payload["state"]]
+    if not columns:
+        return
+    values = []
+    for name in columns:
+        value = payload["state"][name]
+        if name == "run_ceiling_usd" and value is not None:
+            value = Decimal(str(value))
+        if name in {"paused_at", "end_requested_at", "ended_at"} and isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        values.append(value)
+    assignments = ", ".join(f"{name} = ${index + 2}" for index, name in enumerate(columns))
+    await conn.execute(
+        f"update courses set {assignments}, updated_at = ${len(columns) + 2} where id = $1",
+        payload["course_id"],
+        *values,
+        now,
+    )
+
+
+def _jsonable_date(value: Any) -> date | None:
+    if value is None or isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value))
+
+
+def _jsonable_instant(value: Any) -> datetime | None:
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value))
+
+
+async def _write_open_learning_session(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """Keyed on (course, index), so a step that runs twice opens one session."""
+    await conn.execute(
+        """
+        insert into learning_sessions (
+            course_id, session_index, topic_position, status, step, planned_date,
+            first_delivered_at, slot_source, data, created_at, updated_at
+        )
+        values ($1, $2, $3, 'open', 'checkin', $4, $5, $6, $7, $8, $8)
+        on conflict (course_id, session_index) do nothing
+        """,
+        payload["course_id"],
+        payload["session_index"],
+        payload["topic_position"],
+        _jsonable_date(payload["planned_date"]),
+        _jsonable_instant(payload["first_delivered_at"]),
+        payload.get("slot_source"),
+        payload.get("data") or {},
+        now,
+    )
+
+
+async def _write_save_learning_session(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        """
+        update learning_sessions
+        set status = $3, step = $4, started_at = $5, closed_at = $6, missed = $7,
+            step_attempts = $8, last_error = $9, data = $10, updated_at = $11
+        where course_id = $1 and session_index = $2
+        """,
+        payload["course_id"],
+        payload["session_index"],
+        payload["status"],
+        payload["step"],
+        _jsonable_instant(payload.get("started_at")),
+        _jsonable_instant(payload.get("closed_at")),
+        payload.get("missed"),
+        payload.get("step_attempts", 0),
+        payload.get("last_error"),
+        payload.get("data") or {},
+        now,
+    )
+
+
+async def _write_save_questions(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """Keyed on (session, position): a retried question-writing step writes
+    the same rows once, which SE-AC-5 asserts."""
+    for question in payload["questions"]:
+        await conn.execute(
+            """
+            insert into quiz_questions (
+                session_id, position, topic_position, format, is_review, prompt, options,
+                answer_key, rubric, reference, grounded, created_at
+            )
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            on conflict (session_id, position) do nothing
+            """,
+            payload["session_id"],
+            question["position"],
+            question["topic_position"],
+            question["format"],
+            question.get("is_review", False),
+            question["prompt"],
+            question.get("options"),
+            question["answer_key"],
+            question.get("rubric") or [],
+            question.get("reference") or "",
+            question.get("grounded", False),
+            now,
+        )
+
+
+async def _write_mark_question_asked(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        "update quiz_questions set asked_at = coalesce(asked_at, $2) where id = $1",
+        payload["question_id"],
+        now,
+    )
+
+
+async def _write_save_answer(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """One answer per question. A second write before grading replaces the
+    text, which is how texts joined across a batch land (SE-AC-13)."""
+    await conn.execute(
+        """
+        insert into quiz_answers (question_id, answer, inbound_at, messages_joined, created_at)
+        values ($1, $2, $3, $4, $5)
+        on conflict (question_id) do update
+        set answer = excluded.answer, messages_joined = excluded.messages_joined
+        where quiz_answers.band is null
+        """,
+        payload["question_id"],
+        payload["answer"],
+        _jsonable_instant(payload["inbound_at"]),
+        payload.get("messages_joined", 1),
+        now,
+    )
+
+
+async def _write_save_grade(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """QE-AC-6. A band lands only with the grade the grader produced, once."""
+    await conn.execute(
+        """
+        update quiz_answers
+        set band = $2, score = $3, feedback = $4, graded_via = $5, graded_at = $6,
+            grading_attempts = $7
+        where question_id = $1 and band is null
+        """,
+        payload["question_id"],
+        payload["band"],
+        Decimal(str(payload["score"])),
+        payload.get("feedback"),
+        payload["graded_via"],
+        now,
+        payload.get("grading_attempts", 0),
+    )
+
+
+async def _write_dispute_grade(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        "update quiz_answers set disputed_at = coalesce(disputed_at, $2) where id = $1",
+        payload["answer_id"],
+        now,
+    )
+
+
+async def _write_save_review_state(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        """
+        insert into review_state (course_id, topic_position, box, due_date, last_band, updated_at)
+        values ($1, $2, $3, $4, $5, $6)
+        on conflict (course_id, topic_position) do update
+        set box = excluded.box, due_date = excluded.due_date,
+            last_band = excluded.last_band, updated_at = excluded.updated_at
+        """,
+        payload["course_id"],
+        payload["topic_position"],
+        payload["box"],
+        _jsonable_date(payload.get("due_date")),
+        payload.get("last_band"),
+        now,
+    )
+
+
+async def _write_save_fact(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """ADR 0013 decision 1. The record first; mem0 is synced from it later.
+
+    A fact drawn from an answer is keyed on that answer, so a retried grading
+    step writes it once.
+    """
+    await conn.execute(
+        """
+        insert into learner_facts (
+            course_id, topic_position, kind, fact, source_answer_id, next_sync_at, created_at
+        )
+        values ($1, $2, $3, $4, $5, $6, $6)
+        on conflict (source_answer_id) do nothing
+        """,
+        payload.get("course_id"),
+        payload.get("topic_position"),
+        payload["kind"],
+        payload["fact"],
+        payload.get("source_answer_id"),
+        now,
+    )
+
+
+async def _write_mark_fact_synced(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        "update learner_facts set mem0_id = $2, synced_at = $3 where id = $1",
+        payload["fact_id"],
+        payload["mem0_id"],
+        now,
+    )
+
+
+async def _write_mark_fact_sync_failed(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        """
+        update learner_facts
+        set sync_attempts = sync_attempts + 1, next_sync_at = $2
+        where id = $1
+        """,
+        payload["fact_id"],
+        _jsonable_instant(payload["next_sync_at"]),
+    )
+
+
+async def _write_forget_fact(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        "update learner_facts set forgotten_at = coalesce(forgotten_at, $2) where id = $1",
+        payload["fact_id"],
+        now,
+    )
+
+
+async def _write_mark_fact_deleted(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        "update learner_facts set mem0_deleted_at = $2 where id = $1", payload["fact_id"], now
+    )
+
+
+async def _write_save_calendar_request(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """SP-AC-5. The one reconnect message is remembered on the connection."""
+    await conn.execute(
+        "update calendar_connections set reconnect_requested_at = $1 where id = 1", now
+    )
 
 
 _DOMAIN_WRITERS = {
@@ -1440,6 +2071,21 @@ _DOMAIN_WRITERS = {
     DomainOp.CREATE_COURSE: _write_create_course,
     DomainOp.ENQUEUE_CONTINUATION: _write_enqueue_continuation,
     DomainOp.CANCEL_TIMERS: _write_cancel_timers,
+    DomainOp.SAVE_COURSE_STATE: _write_save_course_state,
+    DomainOp.OPEN_LEARNING_SESSION: _write_open_learning_session,
+    DomainOp.SAVE_LEARNING_SESSION: _write_save_learning_session,
+    DomainOp.SAVE_QUESTIONS: _write_save_questions,
+    DomainOp.MARK_QUESTION_ASKED: _write_mark_question_asked,
+    DomainOp.SAVE_ANSWER: _write_save_answer,
+    DomainOp.SAVE_GRADE: _write_save_grade,
+    DomainOp.DISPUTE_GRADE: _write_dispute_grade,
+    DomainOp.SAVE_REVIEW_STATE: _write_save_review_state,
+    DomainOp.SAVE_FACT: _write_save_fact,
+    DomainOp.MARK_FACT_SYNCED: _write_mark_fact_synced,
+    DomainOp.MARK_FACT_SYNC_FAILED: _write_mark_fact_sync_failed,
+    DomainOp.FORGET_FACT: _write_forget_fact,
+    DomainOp.MARK_FACT_DELETED: _write_mark_fact_deleted,
+    DomainOp.SAVE_CALENDAR_REQUEST: _write_save_calendar_request,
 }
 
 
@@ -1475,4 +2121,10 @@ ALL_TABLES = (
     "syllabus_versions",
     "read_list_items",
     "model_calls",
+    "learning_sessions",
+    "quiz_questions",
+    "quiz_answers",
+    "review_state",
+    "learner_facts",
+    "calendar_connections",
 )

@@ -1,0 +1,49 @@
+{
+  "results": [
+    {
+      "id": "8f1c2a9e-3b4d-4e5f-9a6b-7c8d9e0f1a2b",
+      "memory": "Confuses advisory locks with row locks",
+      "user_id": "wiser-learner",
+      "agent_id": null,
+      "app_id": null,
+      "run_id": null,
+      "score": 0.82,
+      "score_breakdown": {"semantic": 0.79, "bm25": 0.41, "entity": 0.0},
+      "metadata": {"fact_id": 41, "kind": "misconception", "course_id": 3, "topic_position": 2},
+      "categories": ["technology"],
+      "expiration_date": null,
+      "created_at": "2026-11-20T18:02:11.441Z",
+      "updated_at": "2026-11-20T18:02:11.441Z"
+    },
+    {
+      "id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "memory": "Prefers short explanations with one worked example",
+      "user_id": "wiser-learner",
+      "agent_id": null,
+      "app_id": null,
+      "run_id": null,
+      "score": 0.64,
+      "score_breakdown": {"semantic": 0.6, "bm25": 0.22, "entity": 0.0},
+      "metadata": {"fact_id": 7, "kind": "preference", "course_id": 1},
+      "categories": ["user_preferences"],
+      "expiration_date": null,
+      "created_at": "2026-11-02T09:15:40.003Z",
+      "updated_at": "2026-11-02T09:15:40.003Z"
+    },
+    {
+      "id": "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b",
+      "memory": "Lives in Bangalore",
+      "user_id": "wiser-learner",
+      "agent_id": null,
+      "app_id": null,
+      "run_id": null,
+      "score": 0.31,
+      "score_breakdown": {"semantic": 0.3, "bm25": 0.05, "entity": 0.0},
+      "metadata": null,
+      "categories": ["personal_details"],
+      "expiration_date": null,
+      "created_at": "2026-10-30T12:00:00.000Z",
+      "updated_at": "2026-10-30T12:00:00.000Z"
+    }
+  ]
+}

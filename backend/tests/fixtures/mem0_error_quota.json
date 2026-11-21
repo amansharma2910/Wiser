@@ -1,0 +1,6 @@
+{
+  "error": "Quota exceeded",
+  "details": {
+    "message": "Your free plan model credits have been used. Connect your own model key to continue adding memories."
+  }
+}

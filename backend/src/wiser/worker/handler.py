@@ -28,6 +28,15 @@ per-batch reply cannot produce. Batching remains one run per burst.
 A handler constructed with no planner behaves exactly as Phase 1 did. That is
 not a convenience: it is what lets the worker be built without any vendor
 credential, and it is what CP-AC-16 asserts has not changed.
+
+**Phase 3 puts a router here** (ADR 0011 decision 1). Ownership is decided
+once, in this order: a continuation goes to the machine named in its
+``owner``; a timer goes by its kind (``planner``, ``session``, anything else to
+Phase 1); text goes to the planner while a planner session is open, otherwise
+to the session engine while a course is live, otherwise to the planner, which
+may start a course, and then to Phase 1. No machine claims an event the
+router did not assign it, and an event whose owner is missing is logged as a
+routing error rather than quietly swallowed (SE-AC-10).
 """
 
 from __future__ import annotations
@@ -39,6 +48,7 @@ from datetime import timedelta
 from wiser.clock import Clock
 from wiser.logging import get_logger
 from wiser.models import (
+    ContinuationOwner,
     EventKind,
     EventRecord,
     EventSource,
@@ -47,7 +57,9 @@ from wiser.models import (
     RunOutcome,
     TimerRequest,
 )
-from wiser.planner.service import Planner
+from wiser.planner.service import PLANNER_TIMER_KIND, Planner
+from wiser.session.service import SessionEngine
+from wiser.session.state import SESSION_TIMER_KIND
 
 log = get_logger(__name__)
 
@@ -66,8 +78,11 @@ UNSUPPORTED_NOTE = "That message type is not supported yet. Please send text."
 
 
 class Handler:
-    def __init__(self, planner: Planner | None = None) -> None:
+    def __init__(
+        self, planner: Planner | None = None, sessions: SessionEngine | None = None
+    ) -> None:
         self._planner = planner
+        self._sessions = sessions
 
     async def handle(
         self,
@@ -86,18 +101,63 @@ class Handler:
             return outcome
 
         ctx = self._planner.context(outcome, run_id=run_id, correlation_id=correlation_id)
+        sctx = (
+            self._sessions.context(outcome, run_id=run_id, correlation_id=correlation_id)
+            if self._sessions is not None
+            else None
+        )
         for event in events:
             # Events are handled in arrival order whichever way they route, so
             # a mixed batch answers the user's message in its place rather
             # than after the planning work. ADR 0007 decision 8 writes for the
             # mixed batch rather than against it.
-            if await self._planner.takes(event, ctx) and await self._planner.handle(
-                event, ctx, now=now
-            ):
+            owner = await self._route(event, ctx, sctx)
+            if owner == "planner" and await self._planner.handle(event, ctx, now=now):
+                continue
+            if owner == "session" and self._sessions is not None and sctx is not None:
+                if await self._sessions.handle(event, sctx, now=now):
+                    continue
+            if owner == "unrouted":
+                log.error(
+                    "routing error: an event has no machine to own it",
+                    extra={"event_id": event.id, "event_source": str(event.source)},
+                )
                 continue
             self._phase_one(event, outcome, now=now)
         await self._planner.finish(ctx, now=now)
+        if self._sessions is not None and sctx is not None:
+            await self._sessions.finish(sctx, now=now)
         return outcome
+
+    async def _route(self, event: EventRecord, ctx, sctx) -> str:
+        """ADR 0011 decision 1. Returns planner, session, phase_one or unrouted."""
+        assert self._planner is not None  # noqa: S101  the caller checked
+        if event.source is EventSource.INTERNAL:
+            owner = event.payload.get("owner") or str(ContinuationOwner.PLANNER)
+            if owner == str(ContinuationOwner.PLANNER):
+                return "planner"
+            if owner == str(ContinuationOwner.SESSION) and self._sessions is not None:
+                return "session"
+            return "unrouted"
+        if event.source is EventSource.TIMER:
+            kind = str(event.payload.get("timer_kind"))
+            if kind == PLANNER_TIMER_KIND:
+                return "planner"
+            if kind == SESSION_TIMER_KIND:
+                return "session" if self._sessions is not None else "unrouted"
+            return "phase_one"
+        text = (event.text or "").strip()
+        if text.lower().startswith(("/timer",)):
+            return "phase_one"
+        if await self._planner.has_open_session(ctx):
+            return "planner" if await self._planner.takes(event, ctx) else "phase_one"
+        if (
+            self._sessions is not None
+            and sctx is not None
+            and await self._sessions.takes(event, sctx)
+        ):
+            return "session"
+        return "planner" if await self._planner.takes(event, ctx) else "phase_one"
 
     # ------------------------------------------------- the Phase 1 behaviour
 

@@ -97,8 +97,10 @@ class Sender:
             # AC-15 is absolute, so this is a second gate rather than a
             # restatement of the queue-time one. A retry backoff can land
             # inside the window even though the message was queued outside it.
+            # ADR 0014 narrows it by exactly one case: a row the worker
+            # flagged as a prompt reply to the learner still goes.
             await self._defer_due_messages(now)
-            return False
+            return await self.send_next(now, exempt_only=True)
 
         return await self.send_next(now)
 
@@ -159,10 +161,10 @@ class Sender:
 
     # ---------------------------------------------------------------- send
 
-    async def send_next(self, now: datetime | None = None) -> bool:
+    async def send_next(self, now: datetime | None = None, *, exempt_only: bool = False) -> bool:
         now = now or self._clock.now()
         async with self._db.transaction() as conn:
-            row = await claim_next_outbox(conn, now=now)
+            row = await claim_next_outbox(conn, now=now, exempt_only=exempt_only)
         if row is None:
             return False
 
@@ -232,11 +234,15 @@ class Sender:
                 "queued_duration_ms": queued_duration_ms,
             },
         )
-        self._assert_not_quiet(sent_at)
+        self._assert_not_quiet(sent_at, exempt=bool(row.get("quiet_hours_exempt")))
         return True
 
-    def _assert_not_quiet(self, sent_at: datetime) -> None:
-        """AC-15. A post-send assertion that should never fire."""
+    def _assert_not_quiet(self, sent_at: datetime, *, exempt: bool = False) -> None:
+        """AC-15. A post-send assertion that should never fire, except for a
+        row ADR 0014 exempted, which is the only send it permits inside the
+        window."""
+        if exempt:
+            return
         if self._settings.quiet_hours.is_quiet(sent_at):
             local = self._settings.quiet_hours.to_local(sent_at)
             log.error("quiet hours violated", extra={"sent_at_local": local.isoformat()})

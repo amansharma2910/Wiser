@@ -284,7 +284,18 @@ class Worker:
                 key = idempotency_key(run_id, sequence, message.target, message.body)
                 send_after = now
                 held = False
-                if quiet_hours.is_quiet(now):
+                exempt = self._exempt(message, now)
+                if exempt:
+                    # ADR 0014. A reply to the learner's own message, queued
+                    # inside the window, goes now and is flagged so the
+                    # sender's post-send assertion can tell it from a breach.
+                    emits.append(
+                        (
+                            Event.QUIET_HOURS_EXEMPTED,
+                            {"inbound_age_s": int((now - message.in_reply_to_at).total_seconds())},
+                        )
+                    )
+                elif quiet_hours.is_quiet(now):
                     # M12. Held, never dropped, and paced at queue time so the
                     # spacing survives a restart.
                     window_end = quiet_hours.window_end(now)
@@ -307,6 +318,7 @@ class Worker:
                     run_id=run_id,
                     correlation_id=correlation_id,
                     now=now,
+                    quiet_hours_exempt=exempt,
                 )
                 if outbox_id is None:
                     # The key already exists. Under the current derivation
@@ -322,6 +334,11 @@ class Worker:
                     )
                 )
 
+            # Domain writes before the run's own timers: a run that cancels a
+            # course's timers and sets a replacement (a snooze, a reschedule)
+            # must not cancel the replacement it just set.
+            for write in outcome.writes:
+                await apply_domain_write(conn, write, now=now)
             timers_set = 0
             for timer in outcome.timers:
                 await insert_timer(
@@ -342,9 +359,6 @@ class Worker:
                         },
                     )
                 )
-
-            for write in outcome.writes:
-                await apply_domain_write(conn, write, now=now)
 
             await complete_events(conn, [e.id for e in events], now=now)
             spend = await self._run_spend(conn, run_id)
@@ -405,6 +419,14 @@ class Worker:
         if len(events) == 1 and events[0].correlation_id:
             return events[0].correlation_id
         return run_id.hex[:16]
+
+    def _exempt(self, message: OutboundMessage, now: datetime) -> bool:
+        """ADR 0014 and SE-AC-16. Inside quiet hours, and a reply to an
+        inbound message no older than the exemption window."""
+        if message.in_reply_to_at is None or not self._settings.quiet_hours.is_quiet(now):
+            return False
+        window = timedelta(minutes=self._settings.quiet_hours_reply_exemption_minutes)
+        return now - message.in_reply_to_at <= window
 
     def _valid_target(self, message: OutboundMessage) -> bool:
         """Edge case: the system has exactly one legitimate recipient."""

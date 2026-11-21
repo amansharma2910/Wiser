@@ -110,6 +110,11 @@ class OutboundMessage:
     body: str
     reason: MessageReason = MessageReason.REPLY
     idempotency_key: str | None = None
+    # ADR 0014. The instant of the learner message this replies to. A reply
+    # queued within the exemption window of it is sent inside quiet hours;
+    # anything Wiser starts on its own, a check-in above all, leaves this unset
+    # and is always held.
+    in_reply_to_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +212,23 @@ class DomainOp(StrEnum):
     CREATE_COURSE = "create_course"
     ENQUEUE_CONTINUATION = "enqueue_continuation"
     CANCEL_TIMERS = "cancel_timers"
+    # Phase 3, ADR 0011 decision 9. The session engine's writes, applied in
+    # the same transaction as everything else the run produced.
+    SAVE_COURSE_STATE = "save_course_state"
+    OPEN_LEARNING_SESSION = "open_learning_session"
+    SAVE_LEARNING_SESSION = "save_learning_session"
+    SAVE_QUESTIONS = "save_questions"
+    MARK_QUESTION_ASKED = "mark_question_asked"
+    SAVE_ANSWER = "save_answer"
+    SAVE_GRADE = "save_grade"
+    DISPUTE_GRADE = "dispute_grade"
+    SAVE_REVIEW_STATE = "save_review_state"
+    SAVE_FACT = "save_fact"
+    MARK_FACT_SYNCED = "mark_fact_synced"
+    MARK_FACT_SYNC_FAILED = "mark_fact_sync_failed"
+    FORGET_FACT = "forget_fact"
+    MARK_FACT_DELETED = "mark_fact_deleted"
+    SAVE_CALENDAR_REQUEST = "save_calendar_request"
 
 
 @dataclass(frozen=True)
@@ -279,6 +301,13 @@ class TaskSlot(StrEnum):
     # Its own slot rather than INTAKE_EXTRACTION's: the answer is a number,
     # and every reply goes to the model, short ones included.
     INTAKE_MINUTES = "intake_minutes"
+    # Phase 3. Each is a step of the session machine with a deadline
+    # (ADR 0011 decision 4), and each carries the course's run budget scope
+    # (ADR 0012).
+    SESSION_LESSON = "session_lesson"
+    QUIZ_QUESTIONS = "quiz_questions"
+    QUIZ_GRADING = "quiz_grading"
+    FREEFORM_ANSWER = "freeform_answer"
 
 
 class CostSource(StrEnum):
@@ -615,3 +644,158 @@ class CourseRecord:
     oversize_path: OversizePath | None = None
     markdown_path: str | None = None
     active_days: int = 7
+    # Phase 3, ADR 0011 decision 8 and ADR 0012. Everything the session
+    # engine needs once the planner session that created the course is closed.
+    chat_id: int | None = None
+    paused_at: datetime | None = None
+    paused_reason: str | None = None
+    run_scope: str | None = None
+    run_ceiling_usd: Decimal | None = None
+    end_requested_at: datetime | None = None
+    ended_at: datetime | None = None
+    spend_paused_seconds: int = 0
+    approved_at: datetime | None = None
+
+    @property
+    def live(self) -> bool:
+        return self.status in {CourseStatus.ACTIVE, CourseStatus.PAUSED}
+
+
+# ------------------------------------------------------------- Phase 3
+
+
+class ContinuationOwner(StrEnum):
+    """ADR 0011 decision 6. Which machine a continuation belongs to. A
+    continuation without one predates Phase 3 and is the planner's."""
+
+    PLANNER = "planner"
+    SESSION = "session"
+
+
+class PauseReason(StrEnum):
+    LEARNER = "learner"
+    SPEND = "spend"
+
+
+class LearningStatus(StrEnum):
+    OPEN = "open"
+    COMPLETED = "completed"
+    SKIPPED = "skipped"
+    ABANDONED = "abandoned"
+
+
+class LearningStep(StrEnum):
+    """The session machine's steps. ``checkin`` and ``question`` wait for the
+    learner; the rest run as continuations, one bounded step per run."""
+
+    CHECKIN = "checkin"
+    LESSON = "lesson"
+    QUESTIONS = "questions"
+    QUESTION = "question"
+    GRADING = "grading"
+    CLOSED = "closed"
+
+
+class QuestionFormat(StrEnum):
+    MULTIPLE_CHOICE = "multiple_choice"
+    EXPLAIN_BACK = "explain_back"
+    APPLIED = "applied"
+
+
+class GradeBand(StrEnum):
+    CORRECT = "correct"
+    PARTIAL = "partial"
+    WRONG = "wrong"
+
+
+# ADR 0006 parameter 32. Bands score 1, 0.5 and 0.
+BAND_SCORES: dict[GradeBand, Decimal] = {
+    GradeBand.CORRECT: Decimal("1"),
+    GradeBand.PARTIAL: Decimal("0.5"),
+    GradeBand.WRONG: Decimal("0"),
+}
+
+
+class FactKind(StrEnum):
+    MISCONCEPTION = "misconception"
+    WORKED_EXPLANATION = "worked_explanation"
+    PREFERENCE = "preference"
+
+
+@dataclass
+class LearningSession:
+    """One study day's session. Authoritative for where it stands, as the
+    planner record is for a plan (ADR 0011, following ADR 0007 decision 3)."""
+
+    id: int | None
+    course_id: int
+    session_index: int
+    topic_position: int
+    status: LearningStatus
+    step: LearningStep
+    planned_date: date
+    first_delivered_at: datetime
+    started_at: datetime | None = None
+    closed_at: datetime | None = None
+    missed: bool | None = None
+    slot_source: str | None = None
+    step_attempts: int = 0
+    last_error: str | None = None
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class QuizQuestion:
+    id: int
+    session_id: int
+    position: int
+    topic_position: int
+    format: QuestionFormat
+    is_review: bool
+    prompt: str
+    answer_key: str
+    options: list[str] | None = None
+    rubric: list[str] = field(default_factory=list)
+    reference: str = ""
+    grounded: bool = False
+    asked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class QuizAnswer:
+    id: int
+    question_id: int
+    answer: str
+    inbound_at: datetime
+    messages_joined: int = 1
+    band: GradeBand | None = None
+    score: Decimal | None = None
+    feedback: str | None = None
+    graded_via: str | None = None
+    graded_at: datetime | None = None
+    grading_attempts: int = 0
+    disputed_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ReviewState:
+    course_id: int
+    topic_position: int
+    box: int
+    due_date: date | None
+    last_band: GradeBand | None = None
+
+
+@dataclass(frozen=True)
+class LearnerFact:
+    id: int
+    kind: FactKind
+    fact: str
+    course_id: int | None = None
+    topic_position: int | None = None
+    mem0_id: str | None = None
+    synced_at: datetime | None = None
+    sync_attempts: int = 0
+    forgotten_at: datetime | None = None
+    mem0_deleted_at: datetime | None = None
+    created_at: datetime | None = None

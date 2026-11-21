@@ -13,6 +13,7 @@ dependencies = [
     "pydantic-settings>=2.6",
     "httpx>=0.28",
     "langgraph>=0.2",
+    "cryptography>=44",
 ]
 
 [project.scripts]
@@ -110,6 +111,9 @@ source_modules = [
     "wiser.gateway",
     "wiser.research",
     "wiser.planner",
+    "wiser.session",
+    "wiser.calendar",
+    "wiser.memory",
 ]
 forbidden_modules = [
     "wiser.api",
@@ -166,3 +170,30 @@ source_modules = [
     "wiser.repository",
 ]
 forbidden_modules = ["wiser.research.exa"]
+
+# Slot-picker M11 and memory-layer ML-AC-10: the Phase 3 forms of the same
+# rule. The session engine asks for a calendar port and a memory port and is
+# handed them; only a composition root names Google or mem0 (ADRs 0013, 0015).
+[[tool.importlinter.contracts]]
+name = "SP-M11: the processing core never imports the calendar vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.session",
+    "wiser.planner",
+    "wiser.repository",
+]
+forbidden_modules = ["wiser.calendar.google"]
+
+[[tool.importlinter.contracts]]
+name = "ML-AC-10: the processing core never imports the memory vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.session",
+    "wiser.planner",
+    "wiser.repository",
+]
+forbidden_modules = ["wiser.memory.mem0"]

@@ -14,7 +14,7 @@ async def main(runtime: Runtime) -> None:
         clock=runtime.clock,
         telemetry=runtime.telemetry,
         alerter=runtime.alerter,
-        handler=Handler(runtime.planner).handle,
+        handler=Handler(runtime.planner, runtime.sessions).handle,
     )
     await worker.run_forever()
 

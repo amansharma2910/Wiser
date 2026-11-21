@@ -295,8 +295,7 @@ def course_created(*, concept: str, start: date, end: date, topic_count: int) ->
     return (
         f"Saved. {concept} is set up: {topic_count} topics running from "
         f"{start.isoformat()} to {end.isoformat()}.\n\n"
-        "Daily sessions arrive in the next phase of Wiser. For now the course, its "
-        "topics and its reading list are stored and ready."
+        "I will send your first check-in shortly with the day and time."
     )
 
 

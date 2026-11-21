@@ -1,0 +1,14 @@
+{
+  "message": "Memories added successfully",
+  "status": "SUCCEEDED",
+  "event_id": "2c4d1f44-4f7b-4b2f-9f6e-7b5b4f5a1234",
+  "results": [
+    {
+      "id": "8f1c2a9e-3b4d-4e5f-9a6b-7c8d9e0f1a2b",
+      "data": {
+        "memory": "Confuses advisory locks with row locks"
+      },
+      "event": "ADD"
+    }
+  ]
+}

@@ -45,6 +45,7 @@ from wiser.gateway.service import ModelGateway
 from wiser.logging import get_logger
 from wiser.models import (
     ACTIVE_DAYS_KEY,
+    ContinuationOwner,
     DomainOp,
     DomainWrite,
     EventRecord,
@@ -195,6 +196,12 @@ class Planner:
     def gateway(self) -> ModelGateway:
         return self._gateway
 
+    @property
+    def files(self) -> CourseFiles:
+        """Shared with the session engine, which upserts entries into the
+        file the planner wrote (ADR 0013 decision 6)."""
+        return self._files
+
     # ------------------------------------------------------------ the seam
 
     def context(self, outcome: RunOutcome, **kwargs: Any) -> PlannerContext:
@@ -202,11 +209,20 @@ class Planner:
         deadline = asyncio.get_running_loop().time() + budget
         return PlannerContext(outcome=outcome, deadline=deadline, **kwargs)
 
+    async def has_open_session(self, ctx: PlannerContext) -> bool:
+        """ADR 0011 decision 1: text goes to the planner first while it has a
+        conversation open."""
+        await self._load(ctx)
+        return ctx.session is not None
+
     async def takes(self, event: EventRecord, ctx: PlannerContext) -> bool:
         """Whether this event belongs to the planner rather than to Phase 1."""
         await self._load(ctx)
         if event.source.value == "internal":
-            return True
+            # ADR 0011 decision 6. A continuation without an owner predates
+            # Phase 3 and is the planner's; anything else belongs elsewhere.
+            owner = event.payload.get("owner") or str(ContinuationOwner.PLANNER)
+            return owner == str(ContinuationOwner.PLANNER)
         if event.source.value == "timer":
             return str(event.payload.get("timer_kind")) == PLANNER_TIMER_KIND
         text = (event.text or "").strip()
@@ -1019,6 +1035,30 @@ class Planner:
                     "syllabus_version": version,
                     "markdown_path": str(path),
                     "topics": topics,
+                    # ADR 0011 decision 8 and ADR 0012. The session engine
+                    # messages and budgets the course after this session
+                    # closes, so what it needs is copied onto the course.
+                    "chat_id": session.chat_id,
+                    "run_scope": f"run-{session.budget_scope}",
+                    "run_ceiling_usd": str(self._settings.course_run_ceiling_usd),
+                },
+            )
+        )
+        # Session-engine M1. The session engine schedules the first check-in
+        # from the approval instant in local time (ADR 0011 decision 8). A
+        # continuation it owns, enqueued in the same commit as the course,
+        # is the whole hand-off: the planner learns nothing about sessions.
+        ctx.outcome.writes.append(
+            DomainWrite(
+                op=DomainOp.ENQUEUE_CONTINUATION,
+                payload={
+                    "chat_id": session.chat_id,
+                    "correlation_id": ctx.correlation_id,
+                    "payload": {
+                        "owner": str(ContinuationOwner.SESSION),
+                        "purpose": "start",
+                        "planner_session_id": session.id,
+                    },
                 },
             )
         )
@@ -1325,14 +1365,22 @@ class Planner:
                 payload={
                     "chat_id": session.chat_id,
                     "correlation_id": ctx.correlation_id,
-                    "payload": {"session_id": session.id, "step": session.step.value},
+                    "payload": {
+                        "session_id": session.id,
+                        "step": session.step.value,
+                        "owner": str(ContinuationOwner.PLANNER),
+                    },
                 },
             )
         )
 
     def _cancel_timers(self, ctx: PlannerContext, session: PlannerSession) -> None:
         ctx.outcome.writes.append(
-            DomainWrite(op=DomainOp.CANCEL_TIMERS, payload={"session_id": session.id})
+            # ADR 0011 decision 5: only the planner's own timers.
+            DomainWrite(
+                op=DomainOp.CANCEL_TIMERS,
+                payload={"session_id": session.id, "kind": PLANNER_TIMER_KIND},
+            )
         )
 
     def _pause_for_budget(

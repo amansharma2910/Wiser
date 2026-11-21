@@ -34,6 +34,8 @@ class AlertType(StrEnum):
     # warning the gateway raises once per local day.
     MODEL_CALL_FAILED = "model_call_failed"
     DAILY_SPEND = "daily_spend"
+    # Phase 3, slot-picker M10 and SP-AC-5. Once per token failure.
+    CALENDAR_DISCONNECTED = "calendar_disconnected"
 
 
 @dataclass

@@ -300,3 +300,57 @@ def planner(db, gateway, researcher, course_files, settings, clock, telemetry) -
 @pytest.fixture
 def planning_handler(planner) -> Handler:
     return Handler(planner)
+
+
+# ------------------------------------------------------------- Phase 3
+
+
+@pytest.fixture
+def calendar_adapter():
+    from wiser.calendar.fake import FakeCalendarAdapter
+
+    return FakeCalendarAdapter()
+
+
+@pytest.fixture
+def memory_adapter():
+    from wiser.memory.fake import FakeMemoryAdapter
+
+    return FakeMemoryAdapter()
+
+
+@pytest.fixture
+def slot_picker(db, settings, clock, telemetry, calendar_adapter):
+    from wiser.session.slots import SlotPicker
+
+    return SlotPicker(
+        db=db, settings=settings, clock=clock, telemetry=telemetry, calendar=calendar_adapter
+    )
+
+
+@pytest.fixture
+def learner_memory(db, settings, clock, telemetry, memory_adapter):
+    from wiser.session.memory import LearnerMemory
+
+    return LearnerMemory(
+        db=db, settings=settings, clock=clock, telemetry=telemetry, adapter=memory_adapter
+    )
+
+
+@pytest.fixture
+def sessions(
+    db, gateway, course_files, settings, clock, telemetry, slot_picker, learner_memory, alerter
+):
+    from wiser.session.service import SessionEngine
+
+    return SessionEngine(
+        db=db,
+        gateway=gateway,
+        files=course_files,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        slots=slot_picker,
+        memory=learner_memory,
+        alerter=alerter,
+    )

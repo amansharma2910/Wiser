@@ -81,6 +81,44 @@ class Event(StrEnum):
     PLANNER_STEP_COMPLETED = "planner_step_completed"
     PLANNER_STEP_FAILED = "planner_step_failed"
 
+    # docs/metrics/session-engine_tracking_plan.md. Fifteen events, two of
+    # which are the Phase 2 pause and resume events above, gaining a property.
+    CHECKIN_SENT = "checkin_sent"
+    CHECKIN_HELD = "checkin_held"
+    CHECKIN_SNOOZED = "checkin_snoozed"
+    SESSION_STARTED = "session_started"
+    LESSON_SENT = "lesson_sent"
+    SESSION_COMPLETED = "session_completed"
+    SESSION_SKIPPED = "session_skipped"
+    COURSE_PAUSED_BY_LEARNER = "course_paused_by_learner"
+    COURSE_COMPLETED = "course_completed"
+    COURSE_ABANDONED = "course_abandoned"
+    COMMAND_RECEIVED = "command_received"
+    FREEFORM_QUESTION_ANSWERED = "freeform_question_answered"
+    QUIET_HOURS_EXEMPTED = "quiet_hours_exempted"
+
+    # docs/metrics/quiz-engine_tracking_plan.md, six events.
+    QUESTION_ASKED = "question_asked"
+    ANSWER_RECEIVED = "answer_received"
+    ANSWER_GRADED = "answer_graded"
+    GRADING_DELAYED = "grading_delayed"
+    REVIEW_SCHEDULED = "review_scheduled"
+    GRADE_DISPUTED = "grade_disputed"
+
+    # docs/metrics/memory-layer_tracking_plan.md, five events.
+    FACT_WRITTEN = "fact_written"
+    FACT_SYNCED = "fact_synced"
+    FACTS_RECALLED = "facts_recalled"
+    MEMORY_UNAVAILABLE = "memory_unavailable"
+    FACT_FORGOTTEN = "fact_forgotten"
+
+    # docs/metrics/slot-picker_tracking_plan.md, five events.
+    SLOT_PICKED = "slot_picked"
+    CALENDAR_CALL_FAILED = "calendar_call_failed"
+    CALENDAR_CONNECTED = "calendar_connected"
+    CALENDAR_DISCONNECTED = "calendar_disconnected"
+    CALENDAR_RECONNECT_REQUESTED = "calendar_reconnect_requested"
+
 
 # Constraint 4. Anything matching these names is stripped before emission,
 # as a backstop against a careless call site.
@@ -105,6 +143,19 @@ FORBIDDEN_PROPERTIES = frozenset(
         "query",
         "syllabus",
         "extract",
+        # Phase 3. No lesson, question, answer, rubric, feedback, fact or URL
+        # leaves the process, and nothing from the learner's calendar either
+        # (the four Phase 3 tracking plans).
+        "lesson",
+        "question",
+        "answer",
+        "rubric",
+        "feedback",
+        "fact",
+        "url",
+        "summary",
+        "attendees",
+        "description",
     }
 )
 

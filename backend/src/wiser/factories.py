@@ -26,10 +26,12 @@ from __future__ import annotations
 from wiser.alerts.base import AlertSender, NullAlertSender
 from wiser.alerts.resend import ResendAlertSender
 from wiser.alerts.service import Alerter
+from wiser.calendar.base import CalendarAdapter
+from wiser.calendar.google import GoogleCalendarAdapter
 from wiser.channels.base import ChannelAdapter
 from wiser.channels.fake import FakeChannelAdapter
 from wiser.channels.telegram import TelegramAdapter
-from wiser.clock import Clock, SystemClock
+from wiser.clock import Clock, OffsetClock, SystemClock
 from wiser.config import Settings
 from wiser.db import Database
 from wiser.gateway.base import ModelClient
@@ -37,19 +39,31 @@ from wiser.gateway.fake import FakeModelClient
 from wiser.gateway.openrouter import OpenRouterClient
 from wiser.gateway.service import ModelGateway
 from wiser.logging import get_logger
+from wiser.memory.base import MemoryAdapter
+from wiser.memory.mem0 import Mem0Adapter
 from wiser.planner.files import CourseFiles
 from wiser.planner.service import Planner
 from wiser.research.base import SearchAdapter
 from wiser.research.exa import ExaAdapter
 from wiser.research.fake import FakeSearchAdapter
 from wiser.research.service import Researcher
+from wiser.session.memory import LearnerMemory
+from wiser.session.service import SessionEngine
+from wiser.session.slots import SlotPicker
 from wiser.telemetry.base import NullTelemetry, Telemetry
 from wiser.telemetry.posthog import PostHogTelemetry
 
 log = get_logger(__name__)
 
 
-def build_clock() -> Clock:
+def build_clock(settings: Settings | None = None) -> Clock:
+    if settings is not None and settings.clock_offset_hours:
+        log.critical(
+            "THE CLOCK IS OFFSET. The process behaves as if it were later than it is. "
+            "This is a manual testing aid and must never be set in production.",
+            extra={"clock_offset_hours": settings.clock_offset_hours},
+        )
+        return OffsetClock(SystemClock(), hours=settings.clock_offset_hours)
     return SystemClock()
 
 
@@ -181,3 +195,63 @@ def build_planner(
         telemetry=telemetry,
     )
     return planner, gateway, adapter
+
+
+# --------------------------------------------------------------- Phase 3
+
+
+def build_calendar_adapter(settings: Settings) -> CalendarAdapter | None:
+    """ADR 0015. No client configured means no calendar, and every check-in
+    uses the fixed slot (PRD decision 4). That is a supported mode, not a
+    fault, so it is logged at info rather than CRITICAL."""
+    if settings.google_client_id and settings.google_client_secret:
+        return GoogleCalendarAdapter(settings)
+    log.info("no Google OAuth client configured; check-ins use the fixed slot")
+    return None
+
+
+def build_memory_adapter(settings: Settings) -> MemoryAdapter | None:
+    """ADR 0013. Without a key, recall is topic-keyed from Postgres, which is
+    the designed degradation, but it is logged CRITICAL (ML-AC-9) because a
+    deployment without mem0 should be deliberate."""
+    if settings.mem0_api_key:
+        return Mem0Adapter(settings)
+    log.critical(
+        "NO MEM0 KEY CONFIGURED. Learner memory falls back to topic-keyed recall from "
+        "Postgres. Set WISER_MEM0_API_KEY for semantic recall."
+    )
+    return None
+
+
+def build_session_engine(
+    settings: Settings,
+    *,
+    db: Database,
+    clock: Clock,
+    telemetry: Telemetry,
+    gateway: ModelGateway,
+    files: CourseFiles,
+    alerter: Alerter | None = None,
+    calendar: CalendarAdapter | None = None,
+    memory: MemoryAdapter | None = None,
+) -> SessionEngine:
+    """ADR 0011. The session engine shares the planner's gateway and course
+    files, and is handed its calendar and memory ports here, the only place
+    that names their vendors."""
+    slots = SlotPicker(
+        db=db, settings=settings, clock=clock, telemetry=telemetry, calendar=calendar
+    )
+    learner_memory = LearnerMemory(
+        db=db, settings=settings, clock=clock, telemetry=telemetry, adapter=memory
+    )
+    return SessionEngine(
+        db=db,
+        gateway=gateway,
+        files=files,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        slots=slots,
+        memory=learner_memory,
+        alerter=alerter,
+    )

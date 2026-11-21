@@ -1,0 +1,6 @@
+{
+  "access_token": "ya29.not-a-real-access-token",
+  "expires_in": 3599,
+  "scope": "https://www.googleapis.com/auth/calendar.freebusy",
+  "token_type": "Bearer"
+}
