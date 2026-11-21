@@ -113,6 +113,12 @@ def _tighten(node: Any) -> None:
         if node.get("type") == "object" and "properties" in node:
             node["additionalProperties"] = False
             node["required"] = list(node["properties"].keys())
+            # Every property is required, so a Pydantic default is only for
+            # parsing older scripted replies. Strict providers reject the
+            # keyword, so it never reaches the request.
+            for definition in node["properties"].values():
+                if isinstance(definition, dict):
+                    definition.pop("default", None)
         for value in node.values():
             _tighten(value)
     elif isinstance(node, list):

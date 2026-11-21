@@ -275,7 +275,12 @@ class TestCase8IntakeSurvivesARestart:
             "level",
             "goal",
             "minutes_per_day",
+            "active_days",
         }
+        # CP-AC-28. Nobody mentioned days, so active days is recorded as
+        # defaulted rather than captured.
+        days = [p for p in captured if p["field"] == "active_days"]
+        assert [p["stated"] for p in days] == [False]
         for properties in captured:
             assert "Postgres" not in str(properties)
 

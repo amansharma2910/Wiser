@@ -975,6 +975,7 @@ def _as_course(row: asyncpg.Record) -> CourseRecord:
         over_three_weeks_ack=row["over_three_weeks_ack"],
         oversize_path=OversizePath(row["oversize_path"]) if row["oversize_path"] else None,
         markdown_path=row["markdown_path"],
+        active_days=row["active_days"],
     )
 
 
@@ -1321,9 +1322,11 @@ async def _write_create_course(conn, payload: dict[str, Any], *, now: datetime) 
             budget_scope, session_id, concept, level, goal, minutes_per_day,
             start_date, estimated_end_date, estimated_days, status,
             over_three_weeks_ack, oversize_path, syllabus_version, markdown_path,
-            approved_at, created_at, updated_at
+            approved_at, created_at, updated_at, active_days
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $15)
+        values (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $15, $16
+        )
         on conflict (session_id) do nothing
         returning id
         """,
@@ -1342,6 +1345,8 @@ async def _write_create_course(conn, payload: dict[str, Any], *, now: datetime) 
         payload["syllabus_version"],
         payload.get("markdown_path"),
         now,
+        # Courses planned before v2 carry no value, and mean every day.
+        int(payload.get("active_days", 7)),
     )
     if course_id is None:
         course_id = await conn.fetchval(

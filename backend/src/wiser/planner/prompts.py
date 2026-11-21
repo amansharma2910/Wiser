@@ -22,8 +22,8 @@ default. Favour a tight scope that a learner can actually finish over a
 comprehensive syllabus they will abandon.
 
 Rules:
-- Estimate the calendar days honestly, from the stated minutes per day. Do not
-  shrink an estimate to fit a target.
+- Estimate the number of study days honestly, one session per study day, from
+  the stated minutes per day. Do not shrink an estimate to fit a target.
 - Topics run in teaching order, each one a day or a few days of work.
 - Always propose a narrower concept and a split sequence, even when the
   estimate is short. They are only shown to the learner if the course runs
@@ -67,6 +67,12 @@ You read one short reply and extract the answer to one question.
 Return the answer in the learner's own terms, condensed to a phrase. Set
 understood to false if the reply does not answer the question at all, for
 example if it asks a question back.
+
+Leave any mention of which days or how many days a week the learner studies
+out of the answer, and report it as active_days instead: "weekdays" is 5,
+"weekends" is 2, "no days off", "every day" and "daily" are 7, and "3 days a
+week" is 3. Set active_days to 0 unless the learner states a count or one of
+those phrases. Never guess from vague wording such as "most days".
 """
 
 INTAKE_MINUTES_SYSTEM = """\
@@ -80,12 +86,20 @@ Convert whatever units the learner used. "1 hour" is 60, "1.5 hours" is 90,
 A range resolves to its midpoint, rounded to the nearest minute with halves
 rounded up. "30-45 minutes" is 38, "1 to 2 hours" is 90.
 
-Only a daily figure counts. If the reply gives a weekly or monthly total and
-no daily figure, set understood to false and minutes to 0.
+A daily figure is reported as it is, with per_week false. A weekly total
+with no daily figure is reported as the weekly total in minutes with
+per_week true: "5 hours a week" is 300. Never divide it yourself. If the
+reply gives both, report the daily figure. A monthly total is not
+understood: set understood to false and minutes to 0.
 
-Ignore anything else in the reply, such as which days the learner is free.
-If the reply states no amount of daily time, set understood to false and
-minutes to 0. Never guess a number the learner did not give.
+Report how many days a week the learner studies as active_days when they
+state it: "weekdays" is 5, "weekends" is 2, "no days off", "every day" and
+"daily" are 7, and "3 days a week" is 3. Set active_days to 0 unless the
+learner states a count or one of those phrases. Never guess from vague
+wording such as "most days".
+
+If the reply states no amount of time, set understood to false and minutes
+to 0. Never guess a number the learner did not give.
 """
 
 
@@ -134,6 +148,7 @@ def draft_prompt(
     goal: str,
     minutes_per_day: int,
     estimated_days: int,
+    active_days: int = 7,
     topics: list[dict[str, Any]],
     reading: dict[int, list[dict[str, Any]]],
     unsourced: list[int],
@@ -144,7 +159,7 @@ def draft_prompt(
         f"Learner level: {level}",
         f"Goal: {goal}",
         f"Minutes per day: {minutes_per_day}",
-        f"Length: {estimated_days} days",
+        f"Length: {estimated_days} study days, {active_days} days a week",
         "",
         "Topics, in order:",
     ]
@@ -184,4 +199,4 @@ def intake_prompt(*, question: str, reply: str) -> str:
 
 
 def intake_minutes_prompt(*, question: str, reply: str) -> str:
-    return f"Question asked: {question}\nReply: {reply}\n\nReturn the daily time in minutes."
+    return f"Question asked: {question}\nReply: {reply}\n\nReturn the time in minutes."

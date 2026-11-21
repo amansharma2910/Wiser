@@ -87,10 +87,21 @@ class ReplyClassification(BaseModel):
 
 
 class IntakeAnswer(BaseModel):
-    """One intake field, read out of a reply that may be a sentence."""
+    """One intake field, read out of a reply that may be a sentence.
+
+    ``active_days`` rides along because a reply to any question may say how
+    many days a week the learner studies (course-planner v2 M17). Zero for
+    not stated, like ``IntakeMinutes.minutes``; defaulted so a scripted reply
+    written before v2 still validates; and bounded below only, so the fake
+    model synthesises 0 and a count above 7 is ignored in code rather than
+    reasked.
+    """
 
     value: str = Field(min_length=1, max_length=300)
     understood: bool = Field(description="False if the reply did not answer the question")
+    active_days: int = Field(
+        default=0, ge=0, description="Days a week the learner says they study, 0 if not stated"
+    )
 
 
 class IntakeMinutes(BaseModel):
@@ -102,8 +113,16 @@ class IntakeMinutes(BaseModel):
     for a strict provider to object to.
     """
 
-    minutes: int = Field(description="Daily time in whole minutes, 0 if not stated")
-    understood: bool = Field(description="False if the reply did not state a daily time")
+    minutes: int = Field(
+        description="Time in whole minutes as stated, per day or per week, 0 if not stated"
+    )
+    understood: bool = Field(description="False if the reply did not state an amount of time")
+    per_week: bool = Field(
+        default=False, description="True if minutes is a weekly total rather than a daily figure"
+    )
+    active_days: int = Field(
+        default=0, ge=0, description="Days a week the learner says they study, 0 if not stated"
+    )
 
 
 class SetupIntent(BaseModel):

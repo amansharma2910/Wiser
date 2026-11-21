@@ -25,7 +25,7 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 
 - [ ] event-backbone: Durable event inbox, timers, outbox, Telegram channel adapter with both transports, and deployment (plan: v4, status: approved)
 - [ ] model-gateway: OpenRouter client with per-task model configuration, Claude as default (plan: v1, status: approved)
-- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, approval gate, and active days per week (plan: v2, status: draft)
+- [ ] course-planner: Syllabus with timeline, topics, length check above three weeks, approval gate, and active days per week (plan: v2, status: approved)
 - [ ] material-researcher: Exa search adapter with fetch-and-relevance link verification before a link reaches the read list (plan: v1, status: approved)
 - [ ] session-engine: Stepwise Telegram sessions at each check-in, reading-led lesson, open until answered with a sliding schedule, pause, snooze, skip, free-form questions, /endcourse and a recorded missed flag (plan: v2, status: approved)
 - [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats from stored reading, three-band grading, Leitner reviews riding on sessions (plan: v1, status: approved)
@@ -96,10 +96,10 @@ the four steps that gate the flip.
 The three checkboxes stay unticked for the same reason event-backbone's does:
 the definition of done requires a plan status of `shipped`, and release-mode
 owns that flip. model-gateway and material-researcher stay `approved`.
-course-planner moved to plan v2, `draft`, on 2026-11-21 when active days per
-week was added as a scope change; everything below describes v1, which is
-built, and none of v2 is built yet. This section records what is actually
-built.
+course-planner moved to plan v2 on 2026-11-21 when active days per week was
+added as a scope change. v2 went through architecture-mode (ADR 0016) and
+qa-mode the same day, is `approved`, and is built. This section records what
+is actually built.
 
 | Item | State |
 | :---- | :---- |
@@ -112,12 +112,14 @@ built.
 | course-planner, Must M1 to M16 | 16 of 16 implemented |
 | course-planner, Should S1 to S4 | 4 of 4 implemented |
 | course-planner, Could C1 and C2 | Not built. Both additive, neither needed to close a criterion |
+| course-planner v2, M17 to M19 and amendments M2 to M6, M15 | All implemented 2026-11-21 (ADR 0016) |
+| course-planner v2, CP-AC-18 to CP-AC-29 | 12 of 12 have automated coverage. The live check is manual test 28 |
 | Acceptance criteria MG-AC, MR-AC, CP-AC | 41 of 41 have automated coverage. The live halves of MG-AC-1 and MR-AC-11 need keys |
-| Automated test cases | All 61 realised. The suite was 526 passing tests at Phase 2 completion, up from 173, 537 on 2026-11-21 after the minutes fix, and 541 after the Telegram Markdown fix |
+| Automated test cases | All 61 realised. The suite was 526 passing tests at Phase 2 completion, up from 173, 537 on 2026-11-21 after the minutes fix, 541 after the Telegram Markdown fix, 539 after the restates-concept-wipes-intake fix, and 608 after course-planner v2 |
 | Import contracts | Five kept: AC-23, shared layers, M13, M3 and M1. The last two are new |
-| Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database |
+| Schema | Migration 0002: seven tables, two amendments to `events`, applied and reversed cleanly on a fresh database. Migration 0003 adds `courses.active_days`, round-tripped in a test |
 | The three release obligations | One done, two open. The handler unit coverage backfill is done, as 13 characterisation tests written against the synchronous handler and unchanged since. The restore drill against both artifacts and the band calibration both need a deployed stack or a key |
-| Remaining before ship | Manual tests 11 to 15, which need a Telegram bot token, an OpenRouter key and an Exa key. Nothing is blocked on code |
+| Remaining before ship | Manual tests 11 to 15 and 28, which need a Telegram bot token, an OpenRouter key and an Exa key. Nothing is blocked on code |
 
 **What the automated suite does not prove.** Every test runs against fakes
 whose output is scripted or synthesised, so nothing in it says whether a real
@@ -260,15 +262,15 @@ implementation waits on item 12, then item 8, in that order.
     prefix heuristic is removed (docs/fixes/fix_plan_restates-concept-wipes-intake.md),
     so "No, about an hour" is read as 60 minutes rather than as a new
     concept. Fixed ahead of course-planner v2, as ADR 0016 required.
-12. **Course-planner v2: active days per week.** Interviewed 2026-11-21;
-    docs/plans/implementation_plan_course-planner_2.md is `draft` and v1 is
-    `superseded`. It captures days per week from intake replies with no new
-    question (default 7), derives calendar length as study days x 7 / days,
-    measures the three-week warning in calendar time, and converts weekly
-    totals in the minutes answer. Phase 2 ships with v2, decided 2026-11-21,
-    so this now sits ahead of item 8's release. Next is architecture-mode,
-    which owns open questions 1 and 3 (detection in short replies, and what
-    `estimated_days` means once calendar and study days differ).
+12. **Course-planner v2: active days per week. Built 2026-11-21.**
+    docs/plans/implementation_plan_course-planner_2.md is `approved`, with
+    ADR 0016 and a QA section (CP-AC-18 to 29, all blocking, all automated).
+    It captures days per week from intake replies with no new question
+    (default 7), sends a short reply that mentions days to the extraction
+    slot, derives calendar length as study days x 7 / days, measures the
+    three-week warning in calendar time, and converts weekly totals in the
+    minutes answer. Phase 2 ships with v2. What remains is manual test 28
+    with the real model, alongside item 8.
     **Added 2026-11-21 from the Phase 3 architecture review, resolved the
     same day:** v2 M3 redefined `scheduled_day` as a calendar day, but the
     Phase 3 session engine needs the study-day index, because a sliding
@@ -338,6 +340,13 @@ implementation waits on item 12, then item 8, in that order.
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
+
+- 2026-11-21: Course-planner v2 built. Active days per week is captured from
+  any intake reply without a new question, stored on the course (migration
+  0003), and drives the end date, the three-week warning, the weeks figure
+  and the displayed topic dates, while `scheduled_day` stays a study-day
+  index. Weekly totals in the minutes answer are divided in code. 608 tests
+  pass. Manual test 28 added.
 
 - 2026-11-21: Fix restates-concept-wipes-intake applied and verified. A reply
   beginning "No, ", "actually" or "instead" at any intake question cleared

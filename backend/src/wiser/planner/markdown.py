@@ -17,6 +17,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
+from wiser.planner.state import calendar_days, study_day_date
+
 HEADING = "# {concept}"
 
 
@@ -39,6 +41,7 @@ def render_course_markdown(
     log: list[dict[str, Any]],
     closing: str,
     now: datetime,
+    active_days: int = 7,
 ) -> str:
     """The whole file, every time. Never appended to in place.
 
@@ -56,9 +59,10 @@ def render_course_markdown(
         "",
         f"- Starting level: {level}",
         f"- Goal: {goal}",
-        f"- Time per day: {minutes_per_day} minutes",
+        f"- Time per day: {minutes_per_day} minutes, "
+        f"{active_days} day{'s' if active_days != 1 else ''} a week",
         f"- Runs: {start.isoformat()} to {end.isoformat()} "
-        f"({estimated_days} day{'s' if estimated_days != 1 else ''})",
+        f"({_length(estimated_days, active_days)})",
         "",
         "## Overview",
         "",
@@ -84,7 +88,8 @@ def render_course_markdown(
         lines += [
             f"### {position}. {topic['title']}",
             "",
-            f"Starts on day {topic['scheduled_day']}.",
+            f"Starts on study day {topic['scheduled_day']} "
+            f"({_topic_date(start, int(topic['scheduled_day']), estimated_days, active_days)}).",
             "",
         ]
         if topic.get("summary"):
@@ -174,3 +179,17 @@ def course_slug(concept: str, course_key: str) -> str:
     while "--" in cleaned:
         cleaned = cleaned.replace("--", "-")
     return f"{cleaned[:48] or 'course'}-{course_key}"
+
+
+def _length(study_days: int, active_days: int) -> str:
+    """Study days, and the calendar they cover when that differs (M19)."""
+    plural = "s" if study_days != 1 else ""
+    length = calendar_days(study_days, active_days)
+    if length == study_days:
+        return f"{study_days} day{plural}"
+    return f"{study_days} study day{plural} over {length} days"
+
+
+def _topic_date(start: date, index: int, study_days: int, active_days: int) -> str:
+    """M3 as clarified: a study-day index shown as a date, never stored as one."""
+    return study_day_date(start, index, study_days=study_days, active_days=active_days).isoformat()

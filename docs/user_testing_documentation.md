@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-21, after Phase 3 planning. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Sections are added as each later phase ships.
+Last updated: 2026-11-21, after Phase 3 planning. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -633,6 +633,27 @@ Needs a live course with the calendar connected, and a check-in already schedule
 | 6 | Delete both test events | Later picks return to normal |
 
 **Fails if:** the check-in arrives inside a busy block that existed when it fired while a later free fit was available, OR a re-check moves a check-in outside the window or into quiet hours, OR the check-in never arrives.
+
+---
+
+## Test 28: Active Days Per Week in Intake
+
+**Proves:** course-planner v2 CP-AC-18, CP-AC-20, CP-AC-22, CP-AC-23, CP-AC-25 and CP-AC-26 against the real model. A Phase 2 test, numbered here because it was added after Phase 3's tests.
+
+Needs the real OpenRouter key, as tests 11 to 15 do. Each setup costs a few cents.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Send `/setup CSS grid layout`, answer "beginner", then answer the goal with "build a page layout, weekdays only" | The minutes question is asked next. Nothing about days is asked |
+| 2 | Answer "1 hour a day" | Planning starts |
+| 3 | Read the syllabus header | It says "5 days a week, about 60 minutes a day", and the weeks figure matches the dates. Each topic shows a study day and a date |
+| 4 | `/approve`, then query `select estimated_days, active_days, start_date, estimated_end_date from courses` | `active_days` is 5. The end date is about 7/5 of the estimate later than the start, rounded up |
+| 5 | Open the course file | "Time per day: 60 minutes, 5 days a week" and "N study days over M days" |
+| 6 | `/cancel` is not possible on an approved course, so set up the next one after the course ends, or on a fresh database. Send `/setup CSS grid layout`, "beginner", "build a page layout", then "5 hours a week" | 43 minutes a day and 7 days a week, because no days were stated |
+| 7 | Repeat with "5 hours a week, weekdays" at the minutes question | 60 minutes a day and 5 days a week |
+| 8 | Repeat with "No days off, about an hour" at the minutes question | 60 minutes and 7 days, and no earlier answer is cleared |
+
+**Fails if:** a question about days is asked, OR days stated in the goal reply are lost, OR a weekly total is refused, OR the syllabus, the course row and the file disagree about active days or the end date, OR a reply beginning "No" clears intake.
 
 ---
 

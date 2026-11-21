@@ -69,7 +69,7 @@ Fourteen events. **No property carries the concept, the goal, the syllabus or an
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
 | `intake_started` | `trigger` (`command` or `classified`) | On the first run that opens a setup conversation |
-| `intake_field_captured` | `field`, `turn_index` | After a field is validated and persisted. The value is never a property |
+| `intake_field_captured` | `field`, `turn_index`, `stated` (active days only) | After a field is validated and persisted. The value is never a property. Since course-planner v2 (2026-11-21), `field` can be `active_days`: emitted with `stated` true when a reply states a count, or once with `stated` false when intake completes without one |
 | `intake_abandoned` | `fields_captured`, `reason` (`user` or `expiry`) | On explicit cancellation or on expiry |
 | `length_estimate_produced` | `estimated_weeks`, `over_threshold` | After the estimate step, before anything is presented |
 | `length_warning_path_taken` | `path` (`narrow`, `split` or `proceed`) | When the user's choice is resolved. The only way to learn whether the three-week positioning is accepted or routinely overridden |

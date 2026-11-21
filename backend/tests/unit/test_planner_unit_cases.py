@@ -150,7 +150,11 @@ class TestCase3IntakeCompleteness:
         assert '"1 hour" is 60' in system
         assert "midpoint" in system
         assert '"30-45 minutes" is 38' in system
-        assert "weekly or monthly total" in system
+        # Course-planner v2 M18 reverses the minutes fix's refusal: a weekly
+        # total is reported as such and divided in code, never by the model.
+        assert "per_week true" in system
+        assert "Never divide it yourself" in system
+        assert "monthly total is not" in system
 
     def test_asking_again_names_the_bounds_and_allows_hours(self):
         assert str(MIN_MINUTES) in say.MINUTES_UNCLEAR
@@ -164,8 +168,11 @@ class TestCase3IntakeCompleteness:
         schema = strict_schema(IntakeMinutes)
 
         assert schema["additionalProperties"] is False
-        assert set(schema["required"]) == {"minutes", "understood"}
+        # Course-planner v2 adds two fields, defaulted for parsing older
+        # scripts, but required in the request like every other property.
+        assert set(schema["required"]) == {"minutes", "understood", "per_week", "active_days"}
         assert "maximum" not in str(schema)
+        assert "default" not in str(schema)
         assert schema["properties"]["minutes"]["type"] == "integer"
 
 

@@ -495,6 +495,7 @@ async def cmd_plan_course(args: argparse.Namespace) -> int:
                     "status": str(course.status) if course else None,
                     "markdown_path": course.markdown_path if course else None,
                     "estimated_days": course.estimated_days if course else None,
+                    "active_days": course.active_days if course else None,
                     "spend_usd": float(spend) if spend is not None else None,
                 },
                 indent=2,

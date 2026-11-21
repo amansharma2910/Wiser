@@ -197,7 +197,14 @@ def setup_intent_payload(*, wants: bool = True, concept: str = "", confidence: f
     return {"wants_course": wants, "concept": concept, "confidence": confidence}
 
 
-def script_minutes(model_client, minutes: int = 20, *, understood: bool = True) -> None:
+def script_minutes(
+    model_client,
+    minutes: int = 20,
+    *,
+    understood: bool = True,
+    per_week: bool = False,
+    active_days: int = 0,
+) -> None:
     """Queue the model's reading of one answer to the minutes question.
 
     Every minutes answer goes to the model, so any walk through intake needs
@@ -207,7 +214,29 @@ def script_minutes(model_client, minutes: int = 20, *, understood: bool = True) 
     from wiser.models import TaskSlot
 
     model_client.script(
-        str(TaskSlot.INTAKE_MINUTES), {"minutes": minutes, "understood": understood}
+        str(TaskSlot.INTAKE_MINUTES),
+        {
+            "minutes": minutes,
+            "understood": understood,
+            "per_week": per_week,
+            "active_days": active_days,
+        },
+    )
+
+
+def script_extraction(
+    model_client, value: str, *, active_days: int = 0, understood: bool = True
+) -> None:
+    """Queue the model's reading of one non-minutes intake reply.
+
+    Only replies that are long, ask a question, or mention days reach the
+    model (ADR 0016 decision 1), so most walks through intake need none.
+    """
+    from wiser.models import TaskSlot
+
+    model_client.script(
+        str(TaskSlot.INTAKE_EXTRACTION),
+        {"value": value, "understood": understood, "active_days": active_days},
     )
 
 

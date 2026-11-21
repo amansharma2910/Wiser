@@ -80,7 +80,7 @@ backend/src/wiser/
 
 ```
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
-                               0002_planned_course.py
+                               0002_planned_course.py, 0003_active_days.py
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
@@ -454,6 +454,12 @@ Phase 2.
 Two Phase 1 columns were added in migration 0002: `events.available_at`, which
 gives the retry path its backoff, and the widened `events.source` check
 constraint that admits `internal`.
+
+Migration 0003 (course-planner v2, ADR 0016) adds `courses.active_days`, a
+smallint from 1 to 7 defaulting to 7. The default is the backfill: every
+earlier course was planned as if the learner studied daily, so its dates do
+not move. `courses.estimated_days` now means study days, and calendar length
+is derived from the two.
 
 ### Deliberate crash points
 

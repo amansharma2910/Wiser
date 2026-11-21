@@ -17,7 +17,13 @@ from decimal import Decimal
 from typing import Any
 
 from wiser.models import PlannerSession, PlannerStep
-from wiser.planner.state import MAX_MINUTES, MIN_MINUTES
+from wiser.planner.state import (
+    MAX_MINUTES,
+    MIN_MINUTES,
+    calendar_days,
+    study_day_date,
+    weeks_of,
+)
 
 ALREADY_PLANNING = (
     "There is already a course being set up. Send /status to see where it has got to, "
@@ -197,6 +203,8 @@ def syllabus(
     days: int,
     minutes_per_day: int,
     overview: str,
+    active_days: int = 7,
+    start: date | None = None,
     topics: list[dict[str, Any]],
     notes: dict[int, str],
     reading: dict[int, list[dict[str, Any]]],
@@ -210,11 +218,16 @@ def syllabus(
     material is named rather than quietly left blank. That is M6 and CP-AC-4,
     and it is the one place where being thin is better than looking complete.
     """
-    weeks = -(-days // 7)
+    # M6 as amended. The weeks figure is calendar time from M19, and active
+    # days sits next to the daily time so the learner can see why the end
+    # date is where it is, and /revise it if it is wrong.
+    weeks = weeks_of(calendar_days(days, active_days))
     header = [
         concept,
         "",
-        f"{weeks} week{'s' if weeks != 1 else ''}, {days} day{'s' if days != 1 else ''}, "
+        f"{weeks} week{'s' if weeks != 1 else ''}, "
+        f"{days} study day{'s' if days != 1 else ''}, "
+        f"{active_days} day{'s' if active_days != 1 else ''} a week, "
         f"about {minutes_per_day} minutes a day.",
         "",
         overview.strip(),
@@ -224,7 +237,9 @@ def syllabus(
     body: list[str] = []
     for topic in topics:
         position = topic["position"]
-        body.append(f"{position}. {topic['title']} (day {topic['scheduled_day']})")
+        body.append(
+            f"{position}. {topic['title']} ({_topic_start(topic, days, active_days, start)})"
+        )
         if topic.get("summary"):
             body.append(topic["summary"].strip())
         note = notes.get(position)
@@ -265,6 +280,15 @@ def syllabus(
         "followed by what you would like changed. A plain reply works too.",
     ]
     return "\n".join([*header, *body, *tail])
+
+
+def _topic_start(topic: dict[str, Any], days: int, active_days: int, start: date | None) -> str:
+    """M3 as clarified: the study-day index, and the date it is shown as."""
+    index = int(topic["scheduled_day"])
+    if start is None:
+        return f"day {index}"
+    shown = study_day_date(start, index, study_days=days, active_days=active_days)
+    return f"study day {index}, {shown.isoformat()}"
 
 
 def course_created(*, concept: str, start: date, end: date, topic_count: int) -> str:

@@ -32,7 +32,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from wiser.backoff import backoff_delay
@@ -44,6 +44,7 @@ from wiser.gateway.base import ModelError, SpendCeilingError
 from wiser.gateway.service import ModelGateway
 from wiser.logging import get_logger
 from wiser.models import (
+    ACTIVE_DAYS_KEY,
     DomainOp,
     DomainWrite,
     EventRecord,
@@ -80,19 +81,24 @@ from wiser.planner.state import (
     RESUME_COMMAND,
     SETUP_COMMAND,
     STATUS_COMMAND,
+    accept_active_days,
     accept_minutes,
+    calendar_days,
     captured_fields,
     chunk_message,
     confidence_band,
+    daily_minutes,
     end_date,
     intent_from_command,
     length_check,
+    mentions_days,
     next_question,
     oversize_path_from,
     resolve_intent,
     revision_allowed,
     schedule_days,
     waits_for_user,
+    weeks_of,
 )
 from wiser.repository import (
     accepted_domain_counts,
@@ -112,6 +118,17 @@ PLANNER_TIMER_KIND = "planner"
 # Phase 1 commands the planner never takes, so an open setup conversation
 # does not swallow behaviour CP-AC-16 asserts is unchanged.
 RESERVED_COMMANDS = ("/timer",)
+
+
+def _active_days(intake: dict[str, Any]) -> int:
+    """Active days as captured, or every day when nothing was stated."""
+    return accept_active_days(int(intake.get(ACTIVE_DAYS_KEY) or 0)) or 7
+
+
+def _start_date(session: PlannerSession, now: datetime) -> date:
+    return datetime.fromisoformat(
+        str(session.data.get("start_date", now.date().isoformat()))
+    ).date()
 
 
 def _require_session(ctx: PlannerContext) -> PlannerSession:
@@ -347,6 +364,10 @@ class Planner:
 
         self._telemetry.emit(Event.INTAKE_STARTED, {"trigger": trigger})
         if concept:
+            if trigger == "command":
+                session.data["setup_concept"] = concept[:300]
+                concept, days = await self._read_setup_concept(concept, session, ctx, now=now)
+                self._capture_active_days(session, days)
             session.intake[str(IntakeField.CONCEPT)] = concept[:300]
             self._telemetry.emit(
                 Event.INTAKE_FIELD_CAPTURED,
@@ -372,15 +393,18 @@ class Planner:
 
         value: Any
         if field is IntakeField.MINUTES_PER_DAY:
-            minutes = await self._extract_minutes(text, session, ctx)
+            minutes, days = await self._extract_minutes(text, session, ctx)
+            self._capture_active_days(session, days)
             if minutes is None:
                 ctx.dirty = True
                 self._say(ctx, session, say.MINUTES_UNCLEAR)
                 return
             value = minutes
         else:
-            value = await self._extract_field(field, text, session, ctx, now=now)
+            value, days = await self._extract_field(field, text, session, ctx, now=now)
+            self._capture_active_days(session, days)
             if value is None:
+                ctx.dirty = True
                 self._say(ctx, session, say.did_not_understand(QUESTIONS[field]))
                 return
 
@@ -405,7 +429,11 @@ class Planner:
         """
         session = _require_session(ctx)
         current = session.intake.get(str(IntakeField.CONCEPT))
-        if concept and current != concept[:300]:
+        # Compared on the command as typed, not on the stored concept: a
+        # /setup that mentions days is condensed by the model (ADR 0016
+        # decision 3), and a replay condensed differently is still a replay.
+        seen = session.data.get("setup_concept", current)
+        if concept and seen != concept[:300]:
             if current:
                 # A changed mind, said the only way that cannot be misread.
                 # The other answers were given for the old concept, so they
@@ -413,6 +441,9 @@ class Planner:
                 # 12.4). No reply to a question ever does this; a prefix
                 # heuristic that tried wiped intake on "No, about an hour".
                 session.intake = {}
+            session.data["setup_concept"] = concept[:300]
+            concept, days = await self._read_setup_concept(concept, session, ctx, now=now)
+            self._capture_active_days(session, days)
             session.intake[str(IntakeField.CONCEPT)] = concept[:300]
             ctx.dirty = True
             self._telemetry.emit(
@@ -426,6 +457,17 @@ class Planner:
 
     async def _begin_planning(self, ctx: PlannerContext, *, now: datetime) -> None:
         session = _require_session(ctx)
+        if ACTIVE_DAYS_KEY not in session.intake:
+            # CP-AC-28. Defaulted is recorded as such, so the funnel can tell
+            # a learner who said "every day" from one who said nothing.
+            self._telemetry.emit(
+                Event.INTAKE_FIELD_CAPTURED,
+                {
+                    "field": ACTIVE_DAYS_KEY,
+                    "turn_index": captured_fields(session.intake),
+                    "stated": False,
+                },
+            )
         session.status = SessionStatus.PLANNING
         session.step = PlannerStep.ESTIMATE
         session.step_attempts = 0
@@ -700,15 +742,16 @@ class Planner:
             }
             for index, topic in enumerate(estimate.topics)
         ]
+        length = calendar_days(estimate.estimated_days, _active_days(intake))
         session.data["estimate"] = {
             "estimated_days": estimate.estimated_days,
             "rationale": estimate.rationale,
             "topics": topics,
         }
 
-        check = length_check(
-            estimate.estimated_days, threshold_days=self._settings.course_length_warning_days
-        )
+        # M5 as amended. The warning is about how long the learner will be
+        # at it, so it reads calendar time, not study days.
+        check = length_check(length, threshold_days=self._settings.course_length_warning_days)
         self._telemetry.emit(
             Event.LENGTH_ESTIMATE_PRODUCED,
             {"estimated_weeks": check.estimated_weeks, "over_threshold": check.over_threshold},
@@ -800,6 +843,7 @@ class Planner:
                 goal=str(session.intake.get("goal", "")),
                 minutes_per_day=int(session.intake.get("minutes_per_day", 20)),
                 estimated_days=int((session.data.get("estimate") or {}).get("estimated_days", 14)),
+                active_days=_active_days(session.intake),
                 topics=topics,
                 reading=reading,
                 unsourced=list(session.data.get("unsourced") or []),
@@ -834,6 +878,8 @@ class Planner:
         body = say.syllabus(
             concept=str(session.intake.get("concept", "")),
             days=int(estimate.get("estimated_days", 14)),
+            active_days=_active_days(session.intake),
+            start=_start_date(session, now),
             minutes_per_day=int(session.intake.get("minutes_per_day", 20)),
             overview=str(draft.get("overview", "")),
             topics=topics,
@@ -921,11 +967,11 @@ class Planner:
             int(note["position"]): str(note["rationale"]) for note in draft.get("topic_notes", [])
         }
         intake = session.intake
-        start = datetime.fromisoformat(
-            str(session.data.get("start_date", now.date().isoformat()))
-        ).date()
+        start = _start_date(session, now)
         days = int(estimate.get("estimated_days", self._settings.course_default_days))
-        finish = end_date(start, days)
+        active = _active_days(intake)
+        length = calendar_days(days, active)
+        finish = end_date(start, length)
         oversize = session.data.get("oversize")
         slug = course_slug(str(intake.get("concept", "course")), session.budget_scope)
 
@@ -937,6 +983,7 @@ class Planner:
             start=start,
             end=finish,
             estimated_days=days,
+            active_days=active,
             syllabus_version=version,
             overview=str(draft.get("overview", "")),
             sequencing_rationale=str(draft.get("sequencing_rationale", "")),
@@ -966,6 +1013,7 @@ class Planner:
                     "start_date": start,
                     "estimated_end_date": finish,
                     "estimated_days": days,
+                    "active_days": active,
                     "over_three_weeks_ack": bool((oversize or {}).get("acknowledged")),
                     "oversize_path": (oversize or {}).get("path"),
                     "syllabus_version": version,
@@ -987,7 +1035,7 @@ class Planner:
                 "course_id": session.budget_scope,
                 "topic_count": len(topics),
                 "subtopic_count": sum(len(topic.get("subtopics", [])) for topic in topics),
-                "planned_weeks": -(-days // 7),
+                "planned_weeks": weeks_of(length),
                 "over_three_weeks_ack": bool((oversize or {}).get("acknowledged")),
             },
         )
@@ -1096,15 +1144,18 @@ class Planner:
         ctx: PlannerContext,
         *,
         now: datetime,
-    ) -> str | None:
-        """Read one intake answer out of a reply that may be a sentence.
+    ) -> tuple[str | None, int | None]:
+        """Read one intake answer, and any active days, out of a reply.
 
         A short reply is taken at face value without a model call, which is
-        the common case and costs nothing.
+        the common case and costs nothing, unless it mentions days, in which
+        case the model reads the count out of it (ADR 0016 decision 1). A
+        failed call keeps the raw text for the field and captures no days
+        (CP-AC-29).
         """
         cleaned = text.strip()
-        if len(cleaned) <= 80 and "?" not in cleaned:
-            return cleaned[:300]
+        if len(cleaned) <= 80 and "?" not in cleaned and not mentions_days(cleaned):
+            return cleaned[:300], None
         try:
             answer = await self._gateway.structured(
                 TaskSlot.INTAKE_EXTRACTION,
@@ -1117,18 +1168,45 @@ class Planner:
                 correlation_id=ctx.correlation_id,
             )
         except ModelError:
-            return cleaned[:300]
-        return answer.value[:300] if answer.understood else None
+            return cleaned[:300], None
+        days = accept_active_days(answer.active_days)
+        return (answer.value[:300] if answer.understood else None), days
+
+    async def _read_setup_concept(
+        self, concept: str, session: PlannerSession, ctx: PlannerContext, *, now: datetime
+    ) -> tuple[str, int | None]:
+        """ADR 0016 decision 3. "/setup Rust, weekdays only" is a concept and a
+        count. Anything without a day phrase is stored raw, as before."""
+        if not mentions_days(concept):
+            return concept, None
+        value, days = await self._extract_field(IntakeField.CONCEPT, concept, session, ctx, now=now)
+        return (value or concept), days
+
+    def _capture_active_days(self, session: PlannerSession, days: int | None) -> None:
+        """M17. The latest statement wins; nothing stated changes nothing."""
+        if days is None:
+            return
+        session.intake[ACTIVE_DAYS_KEY] = days
+        self._telemetry.emit(
+            Event.INTAKE_FIELD_CAPTURED,
+            {
+                "field": ACTIVE_DAYS_KEY,
+                "turn_index": captured_fields(session.intake),
+                "stated": True,
+            },
+        )
 
     async def _extract_minutes(
         self, text: str, session: PlannerSession, ctx: PlannerContext
-    ) -> int | None:
+    ) -> tuple[int | None, int | None]:
         """The daily time, in minutes, out of a reply in the learner's words.
 
         Unlike the other fields every reply goes to the model, short ones
         included, because "1 hour" is as short as "20" and means something
         else. Nothing but a bounded integer is ever returned: a failed call
-        or an unclear reply asks again rather than storing text.
+        or an unclear reply asks again rather than storing text. Active days
+        stated in the same reply come back too, and a weekly total is spread
+        over them in code (M18).
         """
         try:
             answer = await self._gateway.structured(
@@ -1145,8 +1223,13 @@ class Planner:
             )
         except ModelError as exc:
             log.warning("minutes extraction failed", extra={"error_class": type(exc).__name__})
-            return None
-        return accept_minutes(answer.minutes) if answer.understood else None
+            return None, None
+        days = accept_active_days(answer.active_days)
+        if not answer.understood:
+            return None, days
+        spread_over = days or _active_days(session.intake)
+        minutes = daily_minutes(answer.minutes, per_week=answer.per_week, active_days=spread_over)
+        return accept_minutes(minutes), days
 
     # ------------------------------------------------------------ plumbing
 

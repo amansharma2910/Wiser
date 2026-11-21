@@ -53,6 +53,18 @@ DEFAULT_MINUTES = 20
 MIN_MINUTES = 5
 MAX_MINUTES = 240
 
+DEFAULT_ACTIVE_DAYS = 7
+
+# ADR 0016 decision 1. A short reply is stored verbatim without a model call,
+# unless it says something about which days the learner studies, in which
+# case the extraction slot reads the count out of it. Deliberately generous:
+# a false match costs one short call that returns 0, a miss is a silent 7.
+DAY_KEYWORDS = re.compile(
+    r"\b(weekdays?|weekends?|daily|every\s+day|days?\s+off|"
+    r"days?\s+(?:a|per)\s+week|times\s+(?:a|per)\s+week|a\s+week)\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class LengthCheck:
@@ -65,9 +77,18 @@ class LengthCheck:
 
     @property
     def estimated_weeks(self) -> int:
-        """Rounded up, because four days over two weeks is three weeks of
-        calendar to a person looking at it."""
-        return -(-self.estimated_days // 7)
+        return weeks_of(self.estimated_days)
+
+
+def weeks_of(calendar_days: int) -> int:
+    """Rounded up, because four days over two weeks is three weeks of
+    calendar to a person looking at it.
+
+    The one place a weeks figure is computed. The length check, the syllabus
+    summary and the course_created telemetry all read it, so they cannot
+    disagree (CP-AC-24).
+    """
+    return -(-calendar_days // 7)
 
 
 def next_question(intake: dict) -> IntakeField | None:
@@ -104,8 +125,63 @@ def accept_minutes(minutes: int) -> int | None:
     return minutes
 
 
-def length_check(estimated_days: int, *, threshold_days: int) -> LengthCheck:
-    return LengthCheck(estimated_days=estimated_days, threshold_days=threshold_days)
+def mentions_days(text: str) -> bool:
+    """ADR 0016 decision 1: does a short reply need reading for active days?"""
+    return bool(DAY_KEYWORDS.search(text))
+
+
+def accept_active_days(days: int) -> int | None:
+    """M17. A count of 1 to 7, or nothing. 0 is the model's "not stated", and
+    "8 days a week" is ignored rather than asked about (open question 2)."""
+    if days < 1 or days > 7:
+        return None
+    return days
+
+
+def daily_minutes(minutes: int, *, per_week: bool, active_days: int) -> int:
+    """M18. A weekly total spread over the days studied, halves rounded up.
+
+    The model reports what the learner said; the division happens here, so
+    "5 hours a week" over 7 days is 43 every time rather than whatever a
+    model rounds it to. The caller still holds the result to the 5 to 240
+    bounds through ``accept_minutes``.
+    """
+    if not per_week:
+        return minutes
+    days = accept_active_days(active_days) or DEFAULT_ACTIVE_DAYS
+    return (2 * minutes + days) // (2 * days)
+
+
+def calendar_days(study_days: int, active_days: int) -> int:
+    """M19. How long the course runs on the calendar.
+
+    The estimate is in study days, one session each (ADR 0016 decision 8). At
+    7 days a week the two are equal, so every learner who says nothing about
+    days gets exactly the dates v1 gave them.
+    """
+    days = accept_active_days(active_days) or DEFAULT_ACTIVE_DAYS
+    if study_days <= 0:
+        return study_days
+    return -(-study_days * 7 // days)
+
+
+def study_day_date(start: date, scheduled_day: int, *, study_days: int, active_days: int) -> date:
+    """M3 as clarified: the date a study-day index is shown as.
+
+    ``scheduled_day`` is stored as a study-day index and never as a date,
+    because the Phase 3 schedule slides. For display it is spread across the
+    calendar length in proportion, which at 7 days a week is the index itself.
+    """
+    if study_days <= 0 or scheduled_day <= 1:
+        return start
+    length = calendar_days(study_days, active_days)
+    offset = (scheduled_day - 1) * length // study_days
+    return start + timedelta(days=min(offset, max(length - 1, 0)))
+
+
+def length_check(calendar_length: int, *, threshold_days: int) -> LengthCheck:
+    """M5 as amended: the warning measures calendar time, not study days."""
+    return LengthCheck(estimated_days=calendar_length, threshold_days=threshold_days)
 
 
 def schedule_days(topic_count: int, total_days: int) -> list[int]:
@@ -122,8 +198,9 @@ def schedule_days(topic_count: int, total_days: int) -> list[int]:
     return [min(int(index * step) + 1, span) for index in range(topic_count)]
 
 
-def end_date(start: date, estimated_days: int) -> date:
-    return start + timedelta(days=max(estimated_days - 1, 0))
+def end_date(start: date, calendar_length: int) -> date:
+    """The last day of a course ``calendar_length`` days long, inclusive."""
+    return start + timedelta(days=max(calendar_length - 1, 0))
 
 
 def oversize_path_from(text: str) -> OversizePath | None:

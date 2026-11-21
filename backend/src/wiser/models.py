@@ -548,6 +548,11 @@ INTAKE_ORDER: tuple[IntakeField, ...] = (
     IntakeField.MINUTES_PER_DAY,
 )
 
+# Course-planner v2 M17. Captured from whatever reply states it, never asked,
+# so it sits in the intake dict beside the answers but outside INTAKE_ORDER,
+# which decides the next question and the turn index (ADR 0016 decision 6).
+ACTIVE_DAYS_KEY = "active_days"
+
 
 @dataclass
 class PlannerSession:
@@ -609,3 +614,4 @@ class CourseRecord:
     over_three_weeks_ack: bool = False
     oversize_path: OversizePath | None = None
     markdown_path: str | None = None
+    active_days: int = 7

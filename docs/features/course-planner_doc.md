@@ -24,6 +24,41 @@ output quality is a matter of judgement rather than correctness.
 | Could (C1, C2) | 2 | 0. A worked example in the syllabus and user-supplied links are both additive and neither was needed to close an acceptance criterion |
 | Acceptance criteria (CP-AC-1 to CP-AC-17) | 17 | 17 automated. The live end-to-end run in success criterion 11 needs three credentials that do not exist yet |
 | Automated test cases (1 to 24) | 24 | 24, realised as 162 tests across unit, integration and static, plus 11 added by the minutes fix on 2026-11-21 |
+| v2: Must (M17 to M19) and amendments (M2 to M6, M15) | 9 | 9, built 2026-11-21 |
+| v2: acceptance criteria (CP-AC-18 to CP-AC-29) | 12 | 12 automated. The live check against the real minutes and extraction slots is manual test 28 |
+| v2: automated test cases (1 to 13) | 13 | 13, realised as 69 tests in `tests/unit/test_planner_active_days_unit_cases.py` and `tests/integration/test_planner_active_days_cases.py` |
+
+### Version 2: active days per week
+
+Built 2026-11-21 against docs/plans/implementation_plan_course-planner_2.md
+and ADR 0016.
+
+- **Capture.** Active days lives in `planner_sessions.intake` under
+  `active_days`, outside `INTAKE_ORDER`, so it is never asked and never moves
+  the turn index. A short level, goal or `/setup` reply that matches
+  `DAY_KEYWORDS` (`planner/state.py`) goes to the extraction slot instead of
+  being stored verbatim, and `IntakeAnswer.active_days` carries the count.
+  The minutes reply always reaches the model, and `IntakeMinutes` gains
+  `active_days` and `per_week`. Both fields are defaulted for parsing and
+  required in the request; `strict_schema` strips the defaults because strict
+  providers reject them. `accept_active_days` drops anything outside 1 to 7,
+  and the latest statement wins.
+- **Arithmetic.** `daily_minutes` spreads a weekly total over the days
+  studied, halves rounded up, before `accept_minutes` applies the bounds.
+  `calendar_days` gives `ceil(study days x 7 / active days)`, and
+  `weeks_of` is now the only weeks calculation: the length check, the
+  syllabus header and `course_created.planned_weeks` all read it.
+  `end_date` and the length check take calendar length.
+- **Display.** `scheduled_day` stays a study-day index. `study_day_date`
+  spreads it across the calendar length for display only, so the syllabus
+  reads "study day 3, 2026-12-04" and the markdown "Starts on study day 3
+  (2026-12-04)". At 7 days a week every date equals v1's.
+- **A replayed `/setup` that mentions days** is compared on the command as
+  typed (`session.data["setup_concept"]`), because the model condenses the
+  concept and a replay condensed differently must still read as a replay.
+- **Deliberately changed tests:** the minutes prompt no longer refuses weekly
+  totals, the two intake schemas gain fields, and the intake telemetry set
+  includes `active_days`.
 
 ## Implementation Detail
 
