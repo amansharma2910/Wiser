@@ -132,7 +132,7 @@ class SlotPicker:
         instant in local time, never from the stored start date, which was
         set in UTC when planning began (ADR 0011 decision 8)."""
         day = now.astimezone(self.tz).date() + timedelta(days=1)
-        return await self._pick_on(course, day, purpose="first")
+        return await self.pick_on(course, day, purpose="first")
 
     async def next_checkin(self, course: CourseRecord, *, now: datetime, purpose: str) -> Pick:
         """The next study day after today, through the weekly quota."""
@@ -143,7 +143,7 @@ class SlotPicker:
             ]
         today = now.astimezone(self.tz).date()
         day = next_study_day(today, delivered, course.active_days)
-        return await self._pick_on(course, day, purpose=purpose)
+        return await self.pick_on(course, day, purpose=purpose)
 
     async def later_today(self, course: CourseRecord, *, now: datetime) -> Pick | None:
         """M6's snooze. A free fit later today, or None so the caller falls
@@ -206,7 +206,7 @@ class SlotPicker:
         )
         return pick
 
-    async def _pick_on(self, course: CourseRecord, day: date, *, purpose: str) -> Pick:
+    async def pick_on(self, course: CourseRecord, day: date, *, purpose: str) -> Pick:
         busy, source, reason, reconnect = await self._busy_on(course, day)
         if source == "calendar":
             fit = free_fit(

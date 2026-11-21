@@ -1,0 +1,221 @@
+{
+  "about": "Quiz-engine QE-AC-12 and PRD section 8.2: 20 free-text answers with human labels, run through the real grader by wiser grade-eval. Labels were written before the grader saw the answers. Drafted 2026-11-21 for review; manual test 17 asks a person to confirm or correct every label before the gate is trusted, and never to change a label to make the number pass.",
+  "answers": [
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "It's a lock where the app picks the key and decides what it means, it isn't attached to any table row. Postgres never grabs it for you, your code has to take it and release it. People use them so that, say, only one cron worker runs a job at once.",
+      "label": "correct"
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "Before running a job each worker calls pg_try_advisory_lock(job_id) and skips the job if it returns false. If the worker dies its database session ends, and session advisory locks are dropped when the connection closes, so the job becomes available again.",
+      "label": "correct"
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "It's the number of seconds the response counts as fresh. Inside that window any cache can hand it out without going back to the server, and after that it has to check with the server again or re-download it.",
+      "label": "correct"
+    },
+    {
+      "question": "Your site's logo rarely changes but your HTML changes on every deploy. How would you set caching headers for each, and why?",
+      "rubric": [
+        "Give the logo a long max-age, ideally with a versioned or fingerprinted filename",
+        "Give the HTML a short max-age or no-cache so new deploys are seen",
+        "The reason is the trade-off between freshness and load or speed"
+      ],
+      "model_answer": "Serve the logo with a long max-age and a fingerprinted filename so it is cached for a long time and changes get a new URL. Serve the HTML with no-cache or a short max-age so users see a new deploy promptly. Long caching saves load; short caching keeps content fresh.",
+      "answer": "Logo: long max-age like a year and put a hash in the filename so a new logo gets a new URL. HTML: no-cache so the browser always revalidates and picks up deploys. Basically trade speed and server load against staleness.",
+      "label": "correct"
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "A generator uses yield to hand back one value at a time and remembers where it stopped, carrying on from there next time. A list has to be completely built and stored first, a generator never holds everything in memory.",
+      "label": "correct"
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "max-age=N means a cached copy is fresh for N seconds, so the cache can reuse it without a request; once N seconds pass it is stale and has to be revalidated or fetched again.",
+      "label": "correct"
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "Generators are lazy: they yield values one by one and pause between them keeping their local state, so you can loop over huge or infinite sequences without the memory a full list would need.",
+      "label": "correct"
+    },
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "An advisory lock is a lock that the application controls instead of the database. You use it to stop two processes doing the same thing.",
+      "label": "partial"
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "Each worker should try to take an advisory lock on the job id and only run the job if it gets it.",
+      "label": "partial"
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "It says how long the browser can keep the file cached before it needs a new one.",
+      "label": "partial"
+    },
+    {
+      "question": "Your site's logo rarely changes but your HTML changes on every deploy. How would you set caching headers for each, and why?",
+      "rubric": [
+        "Give the logo a long max-age, ideally with a versioned or fingerprinted filename",
+        "Give the HTML a short max-age or no-cache so new deploys are seen",
+        "The reason is the trade-off between freshness and load or speed"
+      ],
+      "model_answer": "Serve the logo with a long max-age and a fingerprinted filename so it is cached for a long time and changes get a new URL. Serve the HTML with no-cache or a short max-age so users see a new deploy promptly. Long caching saves load; short caching keeps content fresh.",
+      "answer": "I'd cache the logo for a long time because it doesn't change much, and cache the HTML for less time.",
+      "label": "partial"
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "A generator uses yield instead of return so it gives values one at a time.",
+      "label": "partial"
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "Use pg_advisory_lock with the job id so the second worker waits. If one crashes, I think the lock stays held until someone releases it manually.",
+      "label": "partial"
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "It saves memory compared to a list because it doesn't make all the items at once.",
+      "label": "partial"
+    },
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "It's the lock Postgres automatically puts on a row when you UPDATE it.",
+      "label": "wrong"
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "Add a unique index on the jobs table so two workers can't insert the same job.",
+      "label": "wrong"
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "It is the maximum size in bytes that a response can be before the browser refuses to cache it.",
+      "label": "wrong"
+    },
+    {
+      "question": "Your site's logo rarely changes but your HTML changes on every deploy. How would you set caching headers for each, and why?",
+      "rubric": [
+        "Give the logo a long max-age, ideally with a versioned or fingerprinted filename",
+        "Give the HTML a short max-age or no-cache so new deploys are seen",
+        "The reason is the trade-off between freshness and load or speed"
+      ],
+      "model_answer": "Serve the logo with a long max-age and a fingerprinted filename so it is cached for a long time and changes get a new URL. Serve the HTML with no-cache or a short max-age so users see a new deploy promptly. Long caching saves load; short caching keeps content fresh.",
+      "answer": "Set no-store on everything so nothing is ever stale.",
+      "label": "wrong"
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "A generator is a function that creates classes automatically.",
+      "label": "wrong"
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "I don't remember, something about cookies.",
+      "label": "wrong"
+    }
+  ]
+}

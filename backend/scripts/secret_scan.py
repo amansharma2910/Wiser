@@ -48,6 +48,11 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # caught only by the generic quoted-assignment rule below, which is
     # weaker. Exa keys have no distinctive prefix and still rely on that rule.
     ("openrouter api key", re.compile(r"\bsk-or-v1-[A-Za-z0-9]{32,}\b")),
+    # Phase 3 (ADRs 0013 and 0015). The Google client secret and a mem0 key
+    # have distinctive prefixes; the Fernet token key does not and relies on
+    # the generic rule.
+    ("google oauth client secret", re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{20,}\b")),
+    ("mem0 api key", re.compile(r"\bm0-[A-Za-z0-9]{30,}\b")),
     ("aws access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     (

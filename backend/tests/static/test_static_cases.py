@@ -434,6 +434,73 @@ def test_the_env_example_documents_every_phase_two_setting():
     assert not missing, f".env.example does not document: {missing}"
 
 
+def test_the_env_example_documents_every_phase_three_setting():
+    """ADR 0006 Part 4. Same rule as Phase 2: a value nobody can find is a
+    value nobody can change."""
+    from wiser.config import Settings
+
+    example = (REPO_ROOT / ".env.example").read_text()
+    phase_three = {
+        "course_run_ceiling_usd",
+        "checkin_fixed_slot",
+        "checkin_window_start",
+        "checkin_window_end",
+        "review_cap_per_session",
+        "review_intervals_days",
+        "calendar_timeout_seconds",
+        "memory_recall_limit",
+        "memory_recall_timeout_seconds",
+        "quiet_hours_reply_exemption_minutes",
+        "end_course_confirm_minutes",
+        "session_recap_gap_hours",
+        "mem0_api_key",
+        "google_client_id",
+        "google_client_secret",
+        "token_encryption_key",
+    }
+    assert phase_three <= set(Settings.model_fields), "a setting was renamed"
+    missing = [name for name in sorted(phase_three) if f"WISER_{name.upper()}=" not in example]
+    assert not missing, f".env.example does not document: {missing}"
+    assert "# WISER_CLOCK_OFFSET_HOURS=" in example, "the clock offset must ship commented out"
+
+
+def test_the_phase_three_vendors_stay_behind_their_ports():
+    """SP-M11 and ML-AC-10, asserted by the tool and by reading the source."""
+    import inspect
+
+    lint_imports = Path(sys.executable).parent / "lint-imports"
+    result = subprocess.run(
+        [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert "SP-M11: the processing core never imports the calendar vendor KEPT" in result.stdout
+    assert "ML-AC-10: the processing core never imports the memory vendor KEPT" in result.stdout
+
+    from wiser.session import memory, service, slots
+    from wiser.worker import handler
+
+    for module in (service, slots, memory, handler):
+        source = inspect.getsource(module)
+        assert "GoogleCalendarAdapter" not in source
+        assert "Mem0Adapter" not in source
+
+
+def test_the_grading_set_is_shaped_for_the_gate():
+    """QE-AC-12. Twenty answers, about 7 correct, 7 partial and 6 wrong,
+    across both free-text formats and at least three topics (manual test 17
+    step 2). The labels themselves are a person's job to confirm."""
+    import json
+    from collections import Counter
+
+    data = json.loads((ROOT / "evals" / "grading_set.json").read_text())
+    answers = data["answers"]
+    assert len(answers) == 20
+    assert Counter(a["label"] for a in answers) == {"correct": 7, "partial": 7, "wrong": 6}
+    assert len({a["question"] for a in answers}) >= 3
+    for answer in answers:
+        assert 2 <= len(answer["rubric"]) <= 4
+        assert "\u2014" not in json.dumps(answer)
+
+
 def test_the_new_fault_points_are_documented_and_off_by_default():
     from wiser.config import Settings
     from wiser.faults import FaultPoint, armed

@@ -18,6 +18,8 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from wiser.calendar.tokens import TokenCipher
+from wiser.cli_learning import register as register_learning
 from wiser.factories import build_channel
 from wiser.gateway.fake import FakeModelClient
 from wiser.ingest import Ingestor
@@ -576,7 +578,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="discard queued updates. Never use this during a drain.",
     )
+    _LEARNING_COMMANDS.update(register_learning(sub))
     return parser
+
+
+# Phase 3, registered from wiser.cli_learning: name -> (command, needs planner).
+_LEARNING_COMMANDS: dict = {}
 
 
 _ASYNC_COMMANDS = {
@@ -600,6 +607,14 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging("INFO", stream=sys.stderr)
     if args.command == "run":
         return cmd_run(args)
+    if args.command == "connect-calendar" and args.generate_key:
+        print(TokenCipher.generate_key())
+        return 0
+    if args.command in _LEARNING_COMMANDS:
+        command, needs_planner = _LEARNING_COMMANDS[args.command]
+        return asyncio.run(
+            _with_runtime(lambda runtime: command(args, runtime), planner=needs_planner)
+        )
     return asyncio.run(_ASYNC_COMMANDS[args.command](args))
 
 

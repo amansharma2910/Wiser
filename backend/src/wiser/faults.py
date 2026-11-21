@@ -42,6 +42,10 @@ class FaultPoint(StrEnum):
     # creates.
     CRASH_MID_STEP = "crash_mid_step"
     CRASH_AFTER_MARKDOWN = "crash_after_markdown"
+    # Phase 3, memory-layer QA. Fires between mem0 confirming an add and the
+    # fact's synced mark committing: the window where a retry adds the same
+    # fact to mem0 twice, which recall de-duplicates by the fact id.
+    CRASH_AFTER_MEMORY_SYNC = "crash_after_memory_sync"
 
 
 def armed(configured: str, point: FaultPoint) -> bool:

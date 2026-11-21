@@ -18,7 +18,7 @@ import pytest
 from wiser.channels.fake import SimulatedProcessDeath
 from wiser.models import TaskSlot
 from wiser.repository import insert_timer
-from wiser.telemetry.base import Event
+from wiser.telemetry.base import FORBIDDEN_PROPERTIES, Event
 from wiser.worker.handler import Handler
 from wiser.worker.service import Worker
 
@@ -74,6 +74,13 @@ class TestCase8ACompressedCourse:
         bodies = await outbox_bodies(db)
         assert sum("That is the end of" in b for b in bodies) == 1
         assert len(model_client.calls_for(str(TaskSlot.QUIZ_GRADING))) == 6
+        # SE-AC-20: every event is in the taxonomy, and no property carries
+        # content, whatever the call site passed.
+        names = {str(event) for event in Event}
+        for name, properties in telemetry.events:
+            assert name in names
+            assert not set(properties) & FORBIDDEN_PROPERTIES
+            assert "advisory" not in str(properties).lower()
 
 
 # ---------------------------------------------------------------- helpers

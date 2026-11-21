@@ -19,6 +19,7 @@ from wiser.backoff import backoff_delay
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
+from wiser.faults import FaultPoint, crash_if_armed
 from wiser.logging import get_logger
 from wiser.memory.base import MemoryAdapter, MemoryError
 from wiser.models import DomainOp, DomainWrite, LearnerFact
@@ -147,6 +148,7 @@ class LearnerMemory:
                     )
                 )
                 continue
+            crash_if_armed(self._settings.fault_injection, FaultPoint.CRASH_AFTER_MEMORY_SYNC)
             writes.append(
                 DomainWrite(
                     op=DomainOp.MARK_FACT_SYNCED,
