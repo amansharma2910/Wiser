@@ -1427,7 +1427,10 @@ class Planner:
         session.step_attempts = 0
         ctx.dirty = True
         self._telemetry.emit(
-            Event.COURSE_RESUMED, {"course_id": session.budget_scope, "paused_s": paused_s}
+            Event.COURSE_RESUMED,
+            # The session-engine tracking plan gives this Phase 2 event a
+            # pause_reason; a planning pause is always a spend pause.
+            {"course_id": session.budget_scope, "paused_s": paused_s, "pause_reason": "spend"},
         )
         ctx.log_additions.append(
             log_entry(now, f"Resumed after a spend pause; ceiling raised to {session.ceiling_usd}.")

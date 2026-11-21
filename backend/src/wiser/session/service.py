@@ -1225,7 +1225,7 @@ class SessionEngine:
                 completed=len(completed),
                 planned=course.estimated_days,
                 average=average,
-                standings=[],
+                standings=await self._standings(ctx.course.id, ctx.session),
             ),
         )
         self._telemetry.emit(
@@ -1240,6 +1240,29 @@ class SessionEngine:
                 "approved_end_date": course.estimated_end_date.isoformat(),
             },
         )
+
+    async def _standings(self, course_id: int, current: LearningSession | None) -> list[str]:
+        """M14. Each topic's average score, and whether it is still in review."""
+        _, titles, _ = await self._topics(course_id)
+        async with self._db.acquire() as conn:
+            graded = await course_scores(conn, course_id)
+            states = {s.topic_position: s for s in await review_states(conn, course_id)}
+        scores: dict[int, list[Decimal]] = {}
+        for row in graded:
+            scores.setdefault(row["topic_position"], []).append(row["score"])
+        if current is not None:
+            # The closing session's grades commit with this run, after the
+            # query above, so they are added from the session record.
+            for value in (current.data.get("scores") or {}).values():
+                scores.setdefault(current.topic_position, []).append(Decimal(value))
+        lines = []
+        for position, title in sorted(titles.items()):
+            values = scores.get(position)
+            average = f"{sum(values, Decimal(0)) / len(values):.0%}" if values else "no answers"
+            state = states.get(position)
+            review = "" if state is None or state.due_date is None else f", review box {state.box}"
+            lines.append(f"{position}. {title}: {average}{review}")
+        return lines
 
     async def _end_course(
         self, ctx: SessionContext, *, inbound_at: datetime, now: datetime
