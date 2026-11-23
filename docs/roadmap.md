@@ -1,7 +1,7 @@
 ---
 type: roadmap
 created: 2026-11-17
-updated: 2026-11-21
+updated: 2026-11-24
 ---
 
 # Roadmap
@@ -31,9 +31,9 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 - [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats from stored reading, three-band grading, Leitner reviews riding on sessions (plan: v1, status: approved)
 - [ ] memory-layer: Session and reported logs in the markdown course file, hosted mem0 for misconceptions, effective explanations and preferences (plan: v1, status: approved)
 - [ ] slot-picker: Google Calendar free and busy check-in slots in a preferred window, fixed-slot fallback, CLI loopback OAuth (plan: v1, status: approved)
-- [ ] nudge-policy: Configurable escalating nudge cadence with policy ID logging and pause after three missed days (plan: none, status: not_started)
-- [ ] weekly-replan: Automatic weekly re-plan and Telegram summary, applied only after approval (plan: none, status: not_started)
-- [ ] material-verifier: On-request three-band source grading with core idea summary and confirmed alternatives (plan: none, status: not_started)
+- [ ] nudge-policy: Configurable escalating nudge cadence with policy ID logging and pause after three missed days (plan: v1, status: approved)
+- [ ] weekly-replan: Automatic weekly re-plan and Telegram summary, applied only after approval (plan: v2, status: approved)
+- [ ] material-verifier: On-request three-band source grading with core idea summary and confirmed alternatives (plan: v1, status: approved)
 - [ ] voice-answers: ElevenLabs speech to text for Telegram voice message quiz answers (plan: none, status: not_started)
 - [ ] dashboard: Next.js progress and settings view, Supabase email OTP login, one-time Telegram account link (plan: none, status: not_started)
 - [ ] search-fallback: Octen fallback when Exa fails or returns nothing (plan: none, status: not_started)
@@ -155,7 +155,7 @@ to 0015 and ADR 0006 Part 4.
 
 Both remain Not Started after Phase 1, and both remain Not Started after Phase 2 ships. That is the correct reading rather than a gap: completion and a quiz trend need a course that runs, which is M3.
 
-As of 2026-11-21 both objectives have a tracking plan whose north star is the objective itself, the first in the project. Three definitions were settled in metrics-mode. Completion counts sessions completed by the approved end date extended only by spend-pause days, so a system fault never counts against the learner, with eventual completion reported alongside. The trend uses every graded answer, with new-question and review halves always shown, because later topics are harder. A week is a study week, a block of sessions equal to active days per week, so slides and pauses cannot empty the final week. A course shorter than two study weeks has no trend, which includes the compressed course in manual test 18.
+As of 2026-11-21 both objectives have a tracking plan whose north star is the objective itself, the first in the project. Three definitions were settled in metrics-mode. Completion counts sessions completed by the approved end date extended only by spend-pause days, so a system fault never counts against the learner, with eventual completion reported alongside. The trend uses every graded answer, with new-question and review halves always shown, because later topics are harder. A week is a study week, a block of sessions equal to active days per week, so slides and pauses cannot empty the final week. A course shorter than two study weeks has no trend, which includes the compressed course in manual test 18. On 2026-11-24 the user decided that, once Phase 4 ships, an approved re-plan re-bases completion on its own end date and planned sessions (weekly-replan v2 M12, ADR 0019), within a total 3-day shift from the first approval. The session-engine tracking plan was amended to match on 2026-11-24 and reports completion against the first approval alongside.
 
 Measurement coverage by milestone:
 
@@ -169,6 +169,9 @@ Measurement coverage by milestone:
 | M3 | docs/metrics/quiz-engine_tracking_plan.md | Quiz score trend, final study week minus week one, target above zero | draft, same gate |
 | M3 | docs/metrics/memory-layer_tracking_plan.md | Misconception resolution rate, provisional target 60% | draft, same gate |
 | M3 | docs/metrics/slot-picker_tracking_plan.md | Same-day start rate by slot source, 70% and calendar no worse than fixed | draft, same gate |
+| M4 | docs/metrics/nudge-policy_tracking_plan.md | Stall recovery rate, provisional target 60% | draft, same gate |
+| M4 | docs/metrics/weekly-replan_tracking_plan.md | Reinforced-topic recovery, provisional target 60% | draft, same gate |
+| M4 | docs/metrics/material-verifier_tracking_plan.md | Skip resolution rate, provisional target 50% | draft, same gate |
 
 All twenty-six M2 events are instrumented in code as of 2026-11-20, behind the
 same ADR 0004 adapter, and an integration test asserts that none of them
@@ -201,8 +204,9 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-No phase has outstanding engineering work. Course-planner v2 (item 12) and
-the defect in item 11 are done, and Phase 3 (item 14) is built. Items 1 to 7
+Phase 4 (item 15) is fully planned and its three plans are approved;
+implementation is next. Course-planner v2 (item 12) and the defect in item 11 are
+done, and Phase 3 (item 14) is built and merged to `main`. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
 Phase 2 and is blocked on two keys; the user chose on 2026-11-21 to build
 Phase 3 before it rather than wait for the keys. Every remaining item is a
@@ -352,6 +356,86 @@ unscheduled.
     created. **Sequencing, confirmed:** course-planner v2 (item 12) first,
     then Phase 2's real-vendor tests (item 8) against v2, then Phase 3
     implementation.
+15. **Phase 4 (M4, accountability): plans approved 2026-11-24; implementation is next.**
+    Phase 3 was merged into `main` by fast-forward on 2026-11-23, and Phase 4
+    is planned on branch `feat/accountability`. Three plans, all `draft`:
+    docs/plans/implementation_plan_nudge-policy_1.md,
+    docs/plans/implementation_plan_weekly-replan_2.md (v1 superseded the same
+    day) and docs/plans/implementation_plan_material-verifier_1.md. Built in
+    PRD order: nudge-policy, then weekly-replan, then material-verifier.
+    **Discovery (interview-mode):** one nudge a day for three days, then an
+    automatic pause with reason `missed` and no end-date credit; nudges are a
+    template per level plus one model line, with a template-only fallback; a
+    session stalled mid-quiz gets the same cadence through a no-progress
+    trigger, leaving `missed` as defined; the summary and re-plan go in one
+    message every 7 active days, with one reminder; `/resume` from a `missed`
+    pause proposes a re-plan, merged with a weekly one due within 2 days;
+    verification by `/verify <n>` or plain language with a confirmation,
+    read-list items only, up to two confirmed alternatives, and a skipped
+    topic falls back to its alternatives or the lesson. Completion is
+    measured against the latest approved re-plan (user decision).
+    **Architecture (2026-11-24), ADRs 0017 to 0020, all accepted:** three new
+    owners on the router, `nudge`, `replan` and `verifier` (the user chose
+    this over nudges inside the session engine); one pending request per
+    course; unknown timer kinds become routing errors; every Phase 4 call on
+    the run budget, checking the ceiling first and degrading rather than
+    pausing; nudge timers guarded at fire time against a new
+    `last_progress_at`; `/resume` from `missed` re-sends the pending step;
+    re-plans reinforce through existing reviews (box reset, review cap 3)
+    rather than review sessions, which narrowed weekly-replan to v2; the
+    end-date shift is 3 days in total from the first approval; plain-word
+    re-plan approval and plain-language verify requests are read by model
+    classifiers behind gates, with `/approve` and `/verify` as deterministic
+    routes; the verifier grades the stored extract into one verdict, marks a
+    skip with a separate `not_recommended` flag, and shares the researcher
+    with the planner. ADR 0006 Part 5 adds parameters 38 to 48 and five task
+    slots. ADR 0011 is amended, including a correction to decision 3 (the
+    free-form path is a rule, not a model). ADR 0012 is amended for Phase 4
+    spend. Migration 0005 carries every schema change.
+    **Linked files updated the same day:** session-engine v2 M8 and M9
+    clarified in place (the approved end date moves only by an approved
+    re-plan; the `missed` resume branch), the session-engine tracking plan
+    (latest approved end date and planned count, first-approval values, the
+    `missed` pause reason, the review anchor fixed on the first approved end
+    date), and the PRD to v1.8.
+    **QA (2026-11-24):** 62 acceptance criteria. NP-AC-1 to 16 and the
+    shared P4-AC-1 to 9 live in the nudge-policy plan; WR-AC-1 to 21 and
+    MV-AC-1 to 16 in their plans. Manual tests 29 to 36 in
+    docs/user_testing_documentation.md, including a release-blocking gate
+    (test 35): at least 8 of 10 source verdicts matching a person's labels,
+    a recorded deviation from the PRD's 85 percent chosen for the small
+    sample, and zero false approvals on a labelled set of about 30 replies.
+    Four edge cases promoted to blocking: progress racing a nudge, local day
+    boundaries, an approval racing a lapse, and clashing pending requests.
+    One new dev-only test aid, `wiser dev-seed-progress`, which seeds past
+    sessions and back-dates approval so a weekly message can be reached
+    without a week of sessions. Three new labelled sets to write and confirm:
+    `source_set.json`, `approval_set.json` and `verify_intent_set.json`.
+    The stale session-engine criteria were amended the same day: SE-AC-6,
+    SE-AC-24, automated case 5, and manual tests 19 and 20 now say a slip or
+    pause never moves the approved end date and only an approved re-plan
+    does.
+    **Metrics (2026-11-24):** three tracking plans, all `draft` on the shared
+    PostHog gate. North stars chosen by the user: stall recovery rate for
+    nudge-policy (stalls ending in progress before the end of day 3,
+    provisional 60%), reinforced-topic recovery for weekly-replan (weak
+    topics whose next two reviews after an approved re-plan are correct or
+    partial, provisional 60%), and skip resolution rate for
+    material-verifier (skip verdicts ending with a confirmed alternative,
+    provisional 50%). One shared review, seven days after the first
+    approved end date (`first_end_date`) of the first course run with
+    Phase 4, or 45 days after ship. New events: five for nudges, seven for
+    re-plans, six for the verifier, all content-free.
+    **Approved by the user on 2026-11-24** after a check that no decision
+    was pending: all three plans have no open questions.
+    **Next:** implementation on `feat/accountability` in PRD order, starting
+    with migration 0005 and the ADR 0017 router changes that all three
+    share. Before the release gates can run, someone must write and confirm
+    three labelled sets: `source_set.json`, `approval_set.json` and
+    `verify_intent_set.json`.
+    **Carried risk:** Phases 1 to 3 have not yet run against real vendors
+    (items 1 to 8 and 14), so Phase 4 is a fourth layer verified only
+    against fakes.
 
 ## Architecture Decisions
 
@@ -362,16 +446,20 @@ unscheduled.
 | 0003 | Out-of-band alerts. Originally a Telegram bot; amended 2026-11-18 to email, because ADR 0005 made Telegram the primary channel and destroyed the independence the alert path required. | accepted, amended | event-backbone |
 | 0004 | PostHog Cloud for product analytics. Amends ADR 0001's single-datastore consequence; Postgres stays authoritative. Corrected 2026-11-20: its claim that a `pg_dump` restore recovers everything did not survive ADR 0010. | accepted, amended | event-backbone |
 | 0005 | Telegram Bot API as the primary channel, replacing WhatsApp through Unipile. Both transports implemented, with the webhook drain as the recovery path. | accepted | event-backbone |
-| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. Amended 2026-11-20 with Part 3, fifteen Phase 2 parameters plus OpenRouter and Exa as vendors. Its obligation to revisit the claim lease was discharged there, not deferred again: the lease stays at 5 minutes because the 120 second step budget caps a run well inside it. Amended 2026-11-21 with Part 4, Phase 3 parameters 23 to 37 plus mem0, Google Calendar and `cryptography` (36 and 37, the missed cutoff and the end-course confirmation window, added later the same day). | accepted, amended | event-backbone, model-gateway, course-planner, material-researcher, session-engine, quiz-engine, memory-layer, slot-picker |
+| 0006 | Stack selections (Python 3.13 with uv, GitHub Actions plus pre-commit, Resend, PostHog US) and concrete values for all seven operational thresholds. Amended 2026-11-20 with Part 3, fifteen Phase 2 parameters plus OpenRouter and Exa as vendors. Its obligation to revisit the claim lease was discharged there, not deferred again: the lease stays at 5 minutes because the 120 second step budget caps a run well inside it. Amended 2026-11-21 with Part 4, Phase 3 parameters 23 to 37 plus mem0, Google Calendar and `cryptography` (36 and 37, the missed cutoff and the end-course confirmation window, added later the same day). Amended 2026-11-24 with Part 5, parameters 38 to 48 for Phase 4 and five task slots. | accepted, amended | event-backbone, model-gateway, course-planner, material-researcher, session-engine, quiz-engine, memory-layer, slot-picker |
 | 0007 | Planner execution is a Postgres step machine, one bounded step per run, chained by self-enqueued continuation events rather than timers. LangGraph adopted with no checkpointer, so there is one commit authority. The handler seam becomes async and `RunOutcome` carries domain writes into the existing single transaction. | accepted | course-planner |
 | 0008 | OpenRouter gateway hand-rolled on httpx, default model plus per-task overrides, no fallback model. Provider-reported cost is authoritative. Fails closed in production and uses a fake in development. 2 USD per course ceiling that pauses for explicit resume. Amended 2026-11-20: spend commits in its own transaction, a deliberate exception to ADR 0007, because a ceiling enforced from spend recorded only on success cannot stop a crash loop. The same amendment names the model slots, Sonnet by default and Haiku for reply classification. Amended 2026-11-21: ADR 0012 adds a separate running budget. | accepted, amended | model-gateway, session-engine |
 | 0009 | Exa for research, with relevance bands relative to the result set rather than absolute, because the score is query-dependent. Verified content is stored in Postgres so it inherits the existing backup and restore drill. Failure retries on a timer, then proceeds and names the topics with no material. | accepted | material-researcher |
 | 0010 | Course state splits across Postgres for the structured spine and markdown for narrative, with markdown on a named Docker volume and the backup and restore path extended to cover it. | accepted | course-planner |
-| 0011 | A session machine beside the planner, with an event router above both that assigns every event an owner. Deterministic command table, state-first routing inside a session, every model call (grading included) a step with a deadline, a new `session` timer kind, owner-tagged continuations. LangGraph stays within a step. Records the `scheduled_day` conflict with course-planner v2. Amended 2026-11-21: `/endcourse` with confirmation, the `missed` flag, and `scheduled_day` resolved as the study-day index. | accepted, amended | session-engine, quiz-engine, course-planner |
-| 0012 | Separate spend budgets for planning (2 USD) and running (3 USD) a course, from an estimate of 0.10 to 0.14 USD per session uncached. A run breach pauses the course. | accepted | session-engine |
+| 0011 | A session machine beside the planner, with an event router above both that assigns every event an owner. Deterministic command table, state-first routing inside a session, every model call (grading included) a step with a deadline, a new `session` timer kind, owner-tagged continuations. LangGraph stays within a step. Records the `scheduled_day` conflict with course-planner v2. Amended 2026-11-21: `/endcourse` with confirmation, the `missed` flag, and `scheduled_day` resolved as the study-day index. Amended 2026-11-24: three Phase 4 owners, a correction to decision 3 (free-form questions are told by rule), and the no-progress trigger beside decision 4. | accepted, amended | session-engine, quiz-engine, course-planner |
+| 0012 | Separate spend budgets for planning (2 USD) and running (3 USD) a course, from an estimate of 0.10 to 0.14 USD per session uncached. A run breach pauses the course. Amended 2026-11-24: Phase 4 calls run on the run budget, check the ceiling first and degrade rather than pause. | accepted, amended | session-engine |
 | 0013 | Learner facts recorded in Postgres with mem0 as a recall index called with `infer: false`, so every model call stays in the ledger. Course file entries upserted by marker. PRD 7.2 met by the log and backups rather than git, a recorded deviation. Amended 2026-11-21: if mem0 needs the account's own model key, one is supplied, with its embedding spend outside the ledger as a recorded deviation. | accepted, amended | memory-layer |
 | 0014 | Replies to the learner's own message within 15 minutes are exempt from quiet hours. Check-ins and anything Wiser starts are always held. A recorded deviation from PRD 5.2's literal wording. | accepted | session-engine |
 | 0016 | Course-planner v2: a keyword prefilter sends short intake replies that mention days to the extraction slot; the minutes call reports active days and weekly totals, divided in code; `estimated_days` read as study days, with calendar length derived. | accepted | course-planner |
+| 0017 | Phase 4 owners on the event router: `nudge`, `replan` and `verifier` packages and timer kinds; unknown timer kinds become routing errors; one pending request per course; gated model classifiers for plain-word re-plan approval and verify requests, handing back to the session engine; every Phase 4 call on the run budget, checking the ceiling first and degrading rather than pausing. | accepted | nudge-policy |
+| 0018 | Nudges on a no-progress trigger with a new `last_progress_at`, a pure policy registry selected by configuration, fire-time guards, drop rules applied before queueing, a `nudges` log, the `missed` pause reason, and a `/resume` branch that re-sends the pending step. The `missed` flag is unchanged. | accepted | nudge-policy |
+| 0019 | The re-plan owner: weekly clock on active days, a deterministic summary, a validated structured proposal, reinforcement through Leitner resets and a review cap of 3, new write ops for topic spans and course plan fields, a 3-day total end-date cap from the first approval, and completion re-based on the latest approved plan with first-approval values kept. | accepted | weekly-replan |
+| 0020 | The material verifier: stored-extract grading into one verdict, a `not_recommended` flag separate from the ingest decision, alternatives through a researcher shared with the planner under per-request caps, and confirmed items inserted with course and topic ids. | accepted | material-verifier |
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
 ## Changelog
