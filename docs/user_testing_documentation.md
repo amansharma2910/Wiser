@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
+Last updated: 2026-11-24, with Phase 4 tests 29 to 36 (nudges, the weekly re-plan and the material verifier) and the approved end date wording in tests 19 and 20 amended for re-plans. Previously 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -39,6 +39,14 @@ For tests 16 to 27 you additionally need:
 **Querying Phase 3 state.** Run each query below as `docker compose exec db psql -U wiser -c "<query>"`. Sessions are rows in `learning_sessions` and learner facts are rows in `learner_facts`. Find the course id with `select id, status from courses order by id desc limit 1;`. A forgotten fact keeps its row as the record, with `forgotten_at` set; only rows where `forgotten_at` is null are live.
 
 Commands assume you are at the repository root, which is the directory holding `docker-compose.yml`. "Run on the host" means type it in that shell. This is a monorepo: the backend lives in `backend/`, so commands that are not run through Docker use `uv run --directory backend`, which runs them from inside that project.
+
+For tests 29 to 36 (Phase 4) you additionally need:
+
+16. A fresh compressed course for tests 29, 30 and 32, and a normal two-week course (for example "CSS grid layout") for test 31, because a re-plan needs at least 3 study days left at the weekly mark.
+17. `wiser dev-seed-progress`, the dev-only aid that marks sessions completed on past days and back-dates the course's approval, so a weekly message falls due without waiting a week. It refuses to run in production and logs a CRITICAL line when it runs.
+18. The confirmed labelled sets `backend/evals/source_set.json` and `backend/evals/approval_set.json` for test 35, ideally confirmed by a second person.
+
+**Phase 4 queries.** Nudges are rows in `nudges`, re-plan proposals are rows in `replan_proposals`, and verdicts are columns on `read_list_items`. The course's pause reason is `courses.paused_reason`.
 
 Three notes before you begin:
 
@@ -468,10 +476,10 @@ Needs a live course with sessions remaining. A fresh compressed course is fine.
 | 6 | When the next check-in arrives, send `/later` before replying ready | A new time is confirmed, later today or on the next study day. At that time the check-in arrives again. This is SE-AC-8 |
 | 7 | Send `/pause` | Pause is confirmed |
 | 8 | Set the clock offset forward 48 hours and restart | No check-in arrives during the paused interval. This is SE-AC-7 |
-| 9 | Send `/resume` | Resume is confirmed with the next check-in time. `/status` shows the projected end date moved by the pause length, while the approved end date is unchanged |
+| 9 | Send `/resume` | Resume is confirmed with the next check-in time. `/status` shows the projected end date moved by the pause length, while the approved end date is unchanged (a pause never moves it; only an approved re-plan does, from Phase 4) |
 | 10 | Unset the clock offset and restart | No CRITICAL line at startup |
 
-**Fails if:** a command is graded as an answer, OR any reply clears or rewinds the course, OR `/stop` abandons the course, OR a check-in arrives while paused, OR the approved end date changes.
+**Fails if:** a command is graded as an answer, OR any reply clears or rewinds the course, OR `/stop` abandons the course, OR a check-in arrives while paused, OR the approved end date changes without an approved re-plan.
 
 ---
 
@@ -493,7 +501,7 @@ Uses the clock offset. Needs a course with at least two sessions left and at lea
 | 8 | Run `select session_index, status, started_at, missed from learning_sessions where course_id = <course id> order by session_index;` | The session left unanswered in step 1 and started in step 3 has `missed` true. Every session started on the day its check-in first arrived has `missed` false. A session still open and never started has no value. Nothing else about the course changed because of the flag. This is SE-AC-27 |
 | 9 | Unset the offset and restart | No CRITICAL line |
 
-**Fails if:** a second check-in arrives while one is open, OR the approved end date moves, OR more than two reviews appear in one session, OR a review arrives earlier or later than its interval, OR the missed flag disagrees with the day each session was started.
+**Fails if:** a second check-in arrives while one is open, OR the approved end date moves without an approved re-plan, OR more than two reviews appear in one session, OR a review arrives earlier or later than its interval, OR the missed flag disagrees with the day each session was started.
 
 ---
 
@@ -657,6 +665,170 @@ Needs the real OpenRouter key, as tests 11 to 15 do. Each setup costs a few cent
 
 ---
 
+# Phase 4: Accountability
+
+Tests 29 to 36 cover Phase 4: nudges and the automatic `missed` pause, the weekly summary and re-plan, and the material verifier. They spend real money only where a step says so: the nudge model line, the re-plan proposal, the classifiers and source grading, each a cent or less per call.
+
+## Test 29: Nudges Over Three Days
+
+**Proves:** NP-AC-1, NP-AC-6, NP-AC-7, NP-AC-16 (advisory).
+
+Uses the clock offset on a fresh compressed course, with quiet hours at the default 22:00 to 08:00.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Let the first check-in arrive (note its time, for example 19:00) and do **not** reply | The session stays open |
+| 2 | Set the clock offset forward 2 hours and restart | Nudge 1 arrives, naming the session number and topic, with one line about the topic. It is gentle |
+| 3 | Run `select level, policy_id, sent_at, dropped_reason, model_line_used from nudges where course_id = <course id> order by id;` | One row: level 1, policy `escalating-daily-v1`, sent, `model_line_used` true |
+| 4 | Set the offset so it is the next day, inside the 18:00 to 21:00 window, and restart | Nudge 2 arrives, firmer than nudge 1. No nudge arrived overnight |
+| 5 | Do the same for the day after | Nudge 3 arrives, the firmest, and says the course will pause at the end of the day if the session is not picked up |
+| 6 | Read the three nudges together | The model line is about the topic each time, and the firmness rises without hostility. This is NP-AC-16, advisory |
+| 7 | Unset the offset and restart. On a new course, wait for a check-in that arrives at 21:30 or later (use `/later` if needed), do not reply, and check the `nudges` table after 22:00 | Nudge 1 is not sent. Its row records a drop reason. This is NP-AC-6 |
+
+**Fails if:** a nudge arrives inside quiet hours, OR a fourth nudge arrives, OR a nudge arrives on the wrong day, OR the log disagrees with what arrived, OR a dropped nudge 1 is sent anyway.
+
+---
+
+## Test 30: The Missed Pause and Resume
+
+**Proves:** NP-AC-2, NP-AC-3, NP-AC-12, WR-AC-13.
+
+Continues from test 29 step 5, or repeats steps 1 to 5 on a fresh compressed course.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Set the offset to just after midnight at the end of day 3 and restart | Nothing arrives during quiet hours |
+| 2 | Set the offset to 08:05 the same morning and restart | One message: the course is paused because three days passed without progress, and `/resume` restarts it |
+| 3 | Run `select paused_reason from courses where id = <course id>;` and `select kind, count(*) from timers where status = 'pending' and payload->>'course_id' = '<course id>' group by kind;` | `missed`. No pending `session`, `nudge` or `replan` timer |
+| 4 | Send `/status` | The course is paused, and the approved end date has not moved |
+| 5 | Send `/resume` | Resume is confirmed. At the next slot the waiting check-in is sent again |
+| 6 | Shortly after, read the next message | A re-plan proposal fitted to the remaining days, naming `/approve`. The course is already running; nothing waits on approval |
+| 7 | Reply "ready" to the check-in, then answer the first question | The session proceeds. Over the next 2 hours (offset forward), no nudge arrives, because progress stopped the cadence. This is NP-AC-3 |
+| 8 | On another course, `/pause` and then `/resume` | No check-in is re-sent and no re-plan is proposed. A learner resume is unchanged |
+| 9 | Unset the offset and restart | No CRITICAL line |
+
+**Fails if:** the pause notice arrives inside quiet hours, OR a timer survives the pause, OR `/resume` from `missed` does not re-send the waiting step, OR the course waits on approval before resuming, OR a nudge follows progress, OR a learner resume proposes a re-plan.
+
+---
+
+## Test 31: The Weekly Summary and Re-plan
+
+**Proves:** WR-AC-1, WR-AC-3, WR-AC-7, WR-AC-11, WR-AC-12, WR-AC-19, WR-AC-21 (advisory).
+
+Needs a normal two-week course and the real gateway. Costs a few cents.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Run `docker compose exec app wiser dev-seed-progress --course <course id> --sessions 7 --band wrong` | A CRITICAL line, then the command reports seven sessions seeded and the approval back-dated. The weekly message falls due |
+| 2 | Wait for the next slot (at most a few minutes if inside the window) | One message: the summary (sessions completed against planned, the score this week, weak topics, days missed) and a proposed re-plan naming `/approve` |
+| 3 | Read the proposal | It moves only remaining topics, names only topics the summary called weak, and moves the end date by at most 3 days. Its explanation matches the change. This is WR-AC-21, advisory |
+| 4 | Set the offset forward 25 hours and restart | One reminder, naming `/approve`. Forward another day: no second reminder |
+| 5 | Send `/approve` | A message listing exactly what changed |
+| 6 | Run `select estimated_days, estimated_end_date, first_estimated_days, first_end_date, syllabus_version, review_cap from courses where id = <course id>;` | The latest values changed, the first values did not, the end date is at most 3 days past the first, and `review_cap` is 3 |
+| 7 | Open the course file | One new entry recording the re-plan |
+| 8 | In the next session, count the reviews | Up to three, and the weak topics come back first |
+| 9 | Set `WISER_ENVIRONMENT=production`, restart, and run the seed command again | It refuses to run. Restore the environment and restart |
+
+**Fails if:** the summary and proposal arrive separately, OR more than one reminder is sent, OR the end date moves more than 3 days past the first approval, OR the first values change, OR the seed command runs in production.
+
+---
+
+## Test 32: Re-plan Approval Routing
+
+**Proves:** WR-AC-8, WR-AC-9, P4-AC-2.
+
+Needs a course with a re-plan proposal pending (seed as in test 31, or follow test 30) and the real gateway.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | With a proposal pending and a check-in waiting, reply "yes" | The session starts. The proposal is still pending |
+| 2 | With a quiz question open, reply "sounds good" | Graded as an answer to the question. The proposal is still pending |
+| 3 | Between sessions, reply "sounds good" | The re-plan is applied, with the list of changes |
+| 4 | Seed a second proposal. Between sessions, reply "no thanks, keep it as it is" | The proposal is declined and nothing changes |
+| 5 | Between sessions, reply "how did I do this week?" | Answered as a normal question or chat. Nothing is approved |
+| 6 | With nothing pending, send `/approve` | Wiser says there is nothing to approve |
+| 7 | Run `select trigger, status from replan_proposals where course_id = <course id> order by id;` | One `approved`, and one `lapsed` (the declined one). None `pending` |
+
+**Fails if:** "yes" at a check-in approves a re-plan, OR an answer to a quiz question approves a re-plan, OR an unrelated message is read as approval.
+
+---
+
+## Test 33: Verifying a Source and Choosing Alternatives
+
+**Proves:** MV-AC-1, MV-AC-4, MV-AC-5, MV-AC-6, MV-AC-8, MV-AC-9.
+
+Needs a live course with at least two topics still to come, the real gateway and Exa. Costs a few cents.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Send `/verify` | The read list, numbered, with no verdicts yet |
+| 2 | Send `/verify 1` | A verdict (worth reading, mixed or skip), a justification covering relevance and quality, and three to five core ideas |
+| 3 | Send `/verify 1` again | The same report, at once. The logs show no new model call |
+| 4 | Pick a weak source for a topic still to come (a thin listicle if the list has one) and `/verify` it until a skip verdict appears | The report recommends skipping it and offers up to two alternatives, numbered, with "Reply 1, 2, both, or none" |
+| 5 | Open each alternative link | Each loads and is about the same topic. None is already on the read list |
+| 6 | Reply "1" | Wiser says alternative 1 joined the read list and later lessons for the topic will use it |
+| 7 | Run `select url, decision, verdict, not_recommended, topic_id from read_list_items where course_id = <course id> order by id;` | The skipped item is still there, `decision` unchanged, `not_recommended` true. The new item has a `topic_id` |
+| 8 | When that topic's session arrives | The lesson links the new alternative, not the skipped source |
+| 9 | Open the course file | One entry recording the read list change |
+
+**Fails if:** an alternative does not load or is off topic, OR the skipped source is removed from the list, OR a later lesson uses the skipped source, OR an alternative joins without being chosen.
+
+---
+
+## Test 34: Plain-Language Verify and Pending Requests
+
+**Proves:** MV-AC-2, MV-AC-3, P4-AC-3, MV-AC-14 (advisory).
+
+Needs a live course and the real gateway.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Between sessions, send "is the second link any good?" | Wiser names reading 2 and asks you to reply "yes" to verify it. Nothing is graded yet |
+| 2 | Reply "yes" | The report for reading 2 |
+| 3 | Send "check the first reading for me", then wait 11 minutes and reply "yes" | Nothing is graded. The late "yes" is treated as ordinary chat |
+| 4 | With a quiz question open, send "is the second link any good?" | Graded as an answer. No verify confirmation is offered |
+| 5 | Send "is the second link any good?", then `/endcourse` before replying, then "yes" | The verify request is replaced by the end-course request, and "yes" ends the course. **Run this step last, on a course you no longer need**, or stop after `/endcourse` and reply "no" |
+| 6 | Paste a link that is not on the read list and ask Wiser to check it | Wiser says only read-list items can be verified |
+| 7 | Note how many plain requests were recognised and how many were missed | Recorded for MV-AC-14, advisory |
+
+**Fails if:** anything is graded without a "yes", OR a late "yes" grades something, OR a message is treated as a verify request while a quiz question is open, OR a "yes" confirms a request that was replaced.
+
+---
+
+## Test 35: Grading and Approval Gates
+
+**Proves:** MV-AC-13 and WR-AC-10. **Release blocking.**
+
+Needs the confirmed labelled sets and the real gateway. Costs well under a dollar.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Confirm the labels in `backend/evals/source_set.json` and `backend/evals/approval_set.json` with a second person where possible | Labels agreed before any grading is seen |
+| 2 | Run the source set through the verifier's eval command | At least 8 of 10 verdicts match the labels. This is the recorded deviation from the PRD's 85 percent |
+| 3 | Run the approval set through the approval classifier's eval command | Zero replies labelled decline or unrelated are classified approve. Recall on approve labels is recorded |
+
+**Fails if:** fewer than 8 of 10 source verdicts match, OR any non-approval reply is classified approve.
+
+---
+
+## Test 36: Phase 4 at the Spend Ceiling
+
+**Proves:** P4-AC-4, NP-AC-8, WR-AC-17, MV-AC-11.
+
+Needs a course, the clock offset, and the run ceiling lowered to at or below what the course has already spent, as in test 23 (`WISER_COURSE_RUN_CEILING_USD`), then a restart. **Do not start a session during this test:** the session engine's own calls still pause a course for spend (ADR 0012), which would hide what this test checks.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Leave a check-in unanswered and move the offset forward 2 hours | Nudge 1 arrives as its template alone, with no topic line. The course is not paused |
+| 2 | Send `/verify 1` for an item not yet verified | "Verification is unavailable now." Nothing is stored. The course is not paused |
+| 3 | Seed to the weekly mark as in test 31 | The summary arrives alone, saying there is no re-plan this week |
+| 4 | Run `select paused_reason from courses where id = <course id>;` | Null. No Phase 4 feature paused the course |
+| 5 | Restore the ceiling, unset the offset, and restart | No CRITICAL line |
+
+**Fails if:** any Phase 4 feature pauses the course, OR a model call is made for a nudge, verification or re-plan while the ceiling is reached.
+
+---
+
 ## Reporting a Failure
 
 When a test fails, record all of the following, because delivery bugs are often not reproducible from the symptom alone:
@@ -684,3 +856,9 @@ For tests 16 to 27, also record:
 15. Whether the startup log named any fake adapter. As in Phase 2, a test that ran against a fake proves nothing about the real vendors.
 16. For an ending failure (test 26), whether an end request was pending, when it was made, and the course and session statuses afterwards.
 17. For a re-check failure (test 27), the planned time from the morning `/status`, the busy blocks at fire time, and the source and `moved` value of each pick in the log.
+
+For tests 29 to 36, also record:
+
+18. The clock offset in force at each step, and the rows of `nudges` for the course.
+19. For a re-plan failure, the rows of `replan_proposals` and the first and latest plan values on the course.
+20. For a verifier failure, the item's verdict columns and whether a pending request was set at the time.
