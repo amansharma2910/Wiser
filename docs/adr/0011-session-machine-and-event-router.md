@@ -245,3 +245,12 @@ after approval in local time at commit, through a shared `next_local_day`
 helper, and the first check-in reads the stored start date. The two agree by
 construction. Chosen by the user on 2026-11-21; see
 docs/fixes/fix_plan_course-dates-anchored-at-planning-start.md.
+
+## Amendment, 2026-11-24: Phase 4 owners, a correction to decision 3, and the no-progress trigger
+
+Recorded during Phase 4 architecture. Each item points at the ADR that decides it.
+
+1. **Three more owners.** `nudge`, `replan` and `verifier` join the router as owners with timer kinds of the same names (ADR 0017). Decision 1's order gains a pending request check, `/verify` and `/approve` in the command table, a re-plan approval gate and a verify intent gate (ADR 0017 decision 3). A timer of unknown kind is now a routing error rather than Phase 1's (ADR 0017 decision 2).
+2. **Correction to decision 3.** Decision 3 says a model classification separates a free-form question from chatter. The Phase 3 build uses the `is_question` rule instead, a deviation recorded in the session-engine feature doc. Decision 3 should be read that way. Phase 4 adds two model classifiers in front of the session engine, behind gates, and neither changes state-first routing inside an open session (ADR 0017 decisions 3 to 5).
+3. **Decision 4 complemented, not changed.** The `missed` flag keeps its definition. Nudges run on a separate no-progress trigger that also covers sessions stalled partway through the quiz (ADR 0018 decision 10). A `missed` pause reason is added, and `/resume` from it re-sends the pending step (ADR 0018 decisions 8 and 9).
+4. **The re-plan as a third owner**, as the Consequences section anticipated, with completion re-based on the latest approved plan (ADR 0019).

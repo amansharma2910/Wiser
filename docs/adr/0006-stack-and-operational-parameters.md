@@ -139,3 +139,29 @@ Two new vendors are added, both hand-rolled on `httpx` with no SDK: **hosted mem
 ### Consequences of this amendment
 
 Fifteen further values chosen from reasoning rather than measurement: thirteen accepted as one set, and parameters 36 and 37 added later the same day. The most exposed is parameter 23, which rests on a per-session cost estimate that no real course has tested. Parameters 24, 25, 28 and 37 shape what the learner experiences and will want tuning after the first course. Parameters 26, 27 and 30 are structural. Parameter 27's dependency on course-planner v2 is settled, since v2 keeps `scheduled_day` as the study-day index.
+
+## Amendment, 2026-11-24: Phase 4 parameters
+
+Phase 4 adds nudges, the weekly summary and re-plan, and the material verifier (ADRs 0017 to 0020). Their numbers are kept here, in the format of Parts 2 to 4: every value is configuration, never a literal, and the acceptance criteria assert the configured value. Parameters 38 to 48 were accepted by the user as one set on 2026-11-24. Parameter 41 was narrowed the same day from a cap per re-plan to a total cap measured from the first approval. No new vendor or library is added.
+
+### Part 5: Phase 4 parameters
+
+| # | Parameter | Value | Reasoning |
+| :---- | :---- | :---- | :---- |
+| 38 | Nudge 1 delay | **2 hours** after the anchor event | ADR 0018. A check-in at the 19:00 fixed slot gives a 21:00 nudge, an hour before quiet hours. A nudge 1 that would not land before quiet hours is dropped and logged. |
+| 39 | Nudges 2 and 3 timing | **A slot picker slot on their day, not before the current time** | ADR 0018. Uses the preferred window and the fixed-slot fallback, so nudges arrive when check-ins would. `pick_on` gains `not_before`. |
+| 40 | Default nudge policy | **`escalating-daily-v1`**: one nudge a day for three days at rising firmness, then a `missed` pause at the end of day 3 | ADR 0018. An unknown ID fails startup. |
+| 41 | Maximum end-date shift | **3 days in total across all re-plans, measured from the first approval's end date** | ADR 0019. Bounds how far the re-based completion metric can move. Decided by the user on 2026-11-24 over a cap per re-plan. |
+| 42 | Re-plan reminder delay | **24 hours** | PRD section 5.3 allows one reminder. A day leaves room for one check-in in between. |
+| 43 | Resume merge window | **2 days** | ADR 0019. A weekly message due within 2 days of a `missed` resume carries the summary only, so two re-plans never land days apart. |
+| 44 | Minimum runway for a re-plan | **3 study days** | ADR 0019. Below this a re-plan has nothing to re-time, and the closing message is close. |
+| 45 | Alternatives per skip verdict | **2** | ADR 0020. A quick choice and few search and fetch calls. |
+| 46 | Verifier confirmation window | **10 minutes** | ADR 0020. The same as parameter 37, for the same reason. Applies to verify-confirm and alternatives-pick. |
+| 47 | Review cap after an approved re-plan | **3 per session** | ADR 0019. One more than parameter 28, for the rest of the course, so reinforced topics come back without crowding a short session. |
+| 48 | Verifier research per request | **1 search and at most 6 candidate fetches** | ADR 0020. Separate from parameter 18's planning caps, which may already be spent. |
+
+**Task slots added for per-task model configuration (ADR 0008):** `nudge_line`, `replan`, `approval_intent`, `verify_intent` and `verify_grade` (ADR 0017 decision 7).
+
+### Consequences of this amendment
+
+Eleven values chosen from reasoning rather than measurement. Parameters 38, 39 and 42 shape what the learner experiences and will want tuning after the first course with nudges. Parameter 41 is the most consequential, because the completion metric now moves with approved re-plans (ADR 0019). Parameters 45, 46 and 48 are cost bounds.

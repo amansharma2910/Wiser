@@ -108,3 +108,7 @@ For example 0.30 USD per session under a 5 USD course cap.
 - ADR 0008 receives a pointer amendment naming this ADR.
 - metrics-mode adds per-session cost to the session-engine tracking plan, so
   the estimate above is replaced by a measured figure after the first course.
+
+## Amendment, 2026-11-24: Phase 4 calls on the run budget
+
+Every Phase 4 model and search call carries the course's run budget scope: nudge lines, intent classifiers, re-plan proposals, source grading and the verifier's research. Decision 3 still holds for the session engine's own calls. Phase 4 calls follow a different rule: each checks the ceiling before calling and degrades at or over it rather than pausing the course (ADR 0017 decision 6). The ceiling stays 3 USD (parameter 23). The per-session estimate above does not include Phase 4. A weekly re-plan, three nudge lines and a few verifications add an estimated 0.05 to 0.15 USD to a two-week course, which stays inside the ceiling, and is replaced by a measured figure after the first course.
