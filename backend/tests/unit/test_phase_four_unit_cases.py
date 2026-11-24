@@ -283,3 +283,87 @@ class TestFittedEnd:
         end = rules.fitted_end(today, 13 - 5, 7)
         assert end == START + timedelta(days=15)
         assert end <= FIRST_END + timedelta(days=3)
+
+
+# ------------------------------------------------- P4-AC-2, the routing table
+
+
+class _Owner:
+    def __init__(self, *, pending=False, read_list=True, claims=False):
+        self.pending, self.read_list, self.claims = pending, read_list, claims
+
+    def context(self, outcome, **kwargs):
+        return object()
+
+    async def has_pending(self, ctx):
+        return self.pending
+
+    async def has_read_list(self, ctx):
+        return self.read_list
+
+    async def claims_pending(self, event, ctx):
+        return self.claims
+
+
+class _Sessions:
+    def __init__(self, course, session):
+        self._view = (course, session)
+
+    async def view(self, ctx):
+        return self._view
+
+
+async def _route(
+    text,
+    *,
+    step=None,
+    pending_request=None,
+    end_requested=False,
+    proposal=False,
+    claims=False,
+    read_list=True,
+):
+    from types import SimpleNamespace
+
+    from wiser.models import LearningStep
+    from wiser.worker.handler import Handler
+
+    course = SimpleNamespace(
+        pending_request=pending_request,
+        end_requested_at=datetime(2026, 11, 24, tzinfo=UTC) if end_requested else None,
+    )
+    session = SimpleNamespace(step=LearningStep(step)) if step else None
+    handler = Handler(
+        None,
+        _Sessions(course, session),
+        nudges=_Owner(),
+        replans=_Owner(pending=proposal),
+        verifier=_Owner(claims=claims, read_list=read_list),
+    )
+    event = SimpleNamespace(text=text)
+    return await handler._route_live_text(event, text, None, {"replan": None, "verifier": None})
+
+
+class TestRoutingTable:
+    """P4-AC-2: ADR 0017 decision 3, every gate in its fixed order."""
+
+    @pytest.mark.parametrize(
+        ("text", "kwargs", "owner"),
+        [
+            ("yes", {"pending_request": {"kind": "verify_confirm"}, "claims": True}, "verifier"),
+            ("yes", {"end_requested": True, "proposal": True}, "session"),
+            ("/verify 2", {"proposal": True}, "verifier"),
+            ("/approve", {}, "replan"),
+            ("/status", {"proposal": True}, "session"),
+            ("is the second link any good?", {"step": "question", "proposal": True}, "session"),
+            ("looks good", {"step": "grading", "proposal": True}, "session"),
+            ("yes", {"step": "checkin", "proposal": True}, "session"),
+            ("looks good", {"proposal": True}, "replan"),
+            ("is the second link any good?", {"step": "checkin", "proposal": True}, "verifier"),
+            ("is the second link any good?", {}, "verifier"),
+            ("is the second link any good?", {"read_list": False}, "session"),
+            ("thanks!", {}, "session"),
+        ],
+    )
+    async def test_each_message_reaches_the_owner_the_adr_names(self, text, kwargs, owner):
+        assert await _route(text, **kwargs) == owner

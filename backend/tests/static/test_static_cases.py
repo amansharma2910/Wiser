@@ -563,3 +563,24 @@ def test_the_phase_four_owners_are_fenced():
                 "TelegramAdapter",
             ):
                 assert vendor not in source, (path, vendor)
+
+
+def test_the_phase_four_eval_sets_are_shaped_for_their_gates():
+    """MV-AC-13, WR-AC-10 and MV-AC-14. The sets the release gates read."""
+    import json
+
+    evals = ROOT / "evals"
+    sources = json.loads((evals / "source_set.json").read_text())
+    assert len(sources["sources"]) == 10 and sources["gate"] == 8
+    assert {s["label"] for s in sources["sources"]} == {"worth_reading", "mixed", "skip"}
+    for source in sources["sources"]:
+        assert source["extract"].strip() and source["topic"] and source["concept"]
+    approvals = json.loads((evals / "approval_set.json").read_text())
+    labels = [r["label"] for r in approvals["replies"]]
+    assert len(labels) >= 25 and set(labels) == {"approve", "decline", "unrelated"}
+    intents = json.loads((evals / "verify_intent_set.json").read_text())
+    size = len(intents["read_list"])
+    for message in intents["messages"]:
+        assert message["item"] is None or 1 <= message["item"] <= size
+    for data in (sources, approvals, intents):
+        assert isinstance(data["confirmed"], bool)
