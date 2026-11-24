@@ -1021,6 +1021,12 @@ def _as_course(row: asyncpg.Record) -> CourseRecord:
         ended_at=row["ended_at"],
         spend_paused_seconds=row["spend_paused_seconds"],
         approved_at=row["approved_at"],
+        session_id=row["session_id"],
+        pending_request=row["pending_request"],
+        next_weekly_at=row["next_weekly_at"],
+        review_cap=row["review_cap"],
+        first_estimated_days=row["first_estimated_days"],
+        first_end_date=row["first_end_date"],
     )
 
 
@@ -1368,11 +1374,11 @@ async def _write_create_course(conn, payload: dict[str, Any], *, now: datetime) 
             start_date, estimated_end_date, estimated_days, status,
             over_three_weeks_ack, oversize_path, syllabus_version, markdown_path,
             approved_at, created_at, updated_at, active_days,
-            chat_id, run_scope, run_ceiling_usd
+            chat_id, run_scope, run_ceiling_usd, first_estimated_days, first_end_date
         )
         values (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $15, $16,
-            $17, $18, $19
+            $17, $18, $19, $9, $8
         )
         on conflict (session_id) do nothing
         returning id
@@ -1514,6 +1520,7 @@ def _as_learning_session(row: asyncpg.Record) -> LearningSession:
         step_attempts=row["step_attempts"],
         last_error=row["last_error"],
         data=dict(row["data"] or {}),
+        last_progress_at=row["last_progress_at"],
     )
 
 
@@ -1679,6 +1686,7 @@ async def topic_reading(
         from read_list_items r
         join topics t on t.id = r.topic_id
         where r.course_id = $1 and t.position = $2 and r.decision = 'accepted'
+          and not r.not_recommended
         order by r.id
         """,
         course_id,
@@ -1838,6 +1846,10 @@ _COURSE_STATE_COLUMNS = (
     "end_requested_at",
     "ended_at",
     "spend_paused_seconds",
+    # Phase 4.
+    "pending_request",
+    "next_weekly_at",
+    "review_cap",
 )
 
 
@@ -1852,7 +1864,9 @@ async def _write_save_course_state(conn, payload: dict[str, Any], *, now: dateti
         value = payload["state"][name]
         if name == "run_ceiling_usd" and value is not None:
             value = Decimal(str(value))
-        if name in {"paused_at", "end_requested_at", "ended_at"} and isinstance(value, str):
+        if name in {"paused_at", "end_requested_at", "ended_at", "next_weekly_at"} and isinstance(
+            value, str
+        ):
             value = datetime.fromisoformat(value)
         values.append(value)
     assignments = ", ".join(f"{name} = ${index + 2}" for index, name in enumerate(columns))
@@ -1903,7 +1917,8 @@ async def _write_save_learning_session(conn, payload: dict[str, Any], *, now: da
         """
         update learning_sessions
         set status = $3, step = $4, started_at = $5, closed_at = $6, missed = $7,
-            step_attempts = $8, last_error = $9, data = $10, updated_at = $11
+            step_attempts = $8, last_error = $9, data = $10, updated_at = $11,
+            last_progress_at = coalesce($12, last_progress_at)
         where course_id = $1 and session_index = $2
         """,
         payload["course_id"],
@@ -1917,6 +1932,7 @@ async def _write_save_learning_session(conn, payload: dict[str, Any], *, now: da
         payload.get("last_error"),
         payload.get("data") or {},
         now,
+        _jsonable_instant(payload.get("last_progress_at")),
     )
 
 
@@ -2092,6 +2108,352 @@ async def _write_save_calendar_request(conn, payload: dict[str, Any], *, now: da
     )
 
 
+# ================================================================ Phase 4
+# Nudges (ADR 0018), the weekly re-plan (ADR 0019) and the material verifier
+# (ADR 0020). Reads first, then the writes, each applied in the run
+# transaction like every other DomainWrite.
+
+
+async def stall_nudges(
+    conn: asyncpg.Connection, course_id: int, session_index: int, stall_key: str
+) -> list[asyncpg.Record]:
+    return await conn.fetch(
+        """
+        select * from nudges
+        where course_id = $1 and session_index = $2 and stall_key = $3
+        order by level
+        """,
+        course_id,
+        session_index,
+        stall_key,
+    )
+
+
+async def pending_reminder(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
+    """A pending /later snooze for the course, which suppresses nudges."""
+    return await conn.fetchrow(
+        """
+        select id, due_at from timers
+        where status = 'pending' and kind = 'session'
+          and (payload ->> 'course_id')::bigint = $1 and payload ->> 'purpose' = 'reminder'
+        order by due_at limit 1
+        """,
+        course_id,
+    )
+
+
+async def course_read_list(conn: asyncpg.Connection, course_id: int) -> list[asyncpg.Record]:
+    """The read list as /verify numbers it: accepted items, by topic then id."""
+    return await conn.fetch(
+        """
+        select r.*, t.position as topic_position
+        from read_list_items r
+        join topics t on t.id = r.topic_id
+        where r.course_id = $1 and r.decision = 'accepted'
+        order by t.position, r.id
+        """,
+        course_id,
+    )
+
+
+async def course_canonical_urls(conn: asyncpg.Connection, course_id: int) -> set[str]:
+    rows = await conn.fetch(
+        """
+        select r.url_canonical from read_list_items r
+        join courses c on c.session_id = r.session_id
+        where c.id = $1
+        """,
+        course_id,
+    )
+    return {row["url_canonical"] for row in rows}
+
+
+async def course_domain_counts(conn: asyncpg.Connection, course_id: int) -> dict[str, int]:
+    rows = await conn.fetch(
+        """
+        select r.domain, count(*) as n from read_list_items r
+        join courses c on c.session_id = r.session_id
+        where c.id = $1 and r.decision = 'accepted'
+        group by r.domain
+        """,
+        course_id,
+    )
+    return {row["domain"]: row["n"] for row in rows}
+
+
+async def pending_proposal(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        "select * from replan_proposals where course_id = $1 and status = 'pending'", course_id
+    )
+
+
+async def proposal_by_id(conn: asyncpg.Connection, proposal_id: int) -> asyncpg.Record | None:
+    return await conn.fetchrow("select * from replan_proposals where id = $1", proposal_id)
+
+
+async def course_proposals(conn: asyncpg.Connection, course_id: int) -> list[asyncpg.Record]:
+    return await conn.fetch(
+        "select * from replan_proposals where course_id = $1 order by id", course_id
+    )
+
+
+async def graded_answers(conn: asyncpg.Connection, course_id: int) -> list[asyncpg.Record]:
+    """Every graded answer with when it was graded, for the weekly summary."""
+    return await conn.fetch(
+        """
+        select s.session_index, q.topic_position, q.is_review, a.score, a.band, a.graded_at
+        from quiz_answers a
+        join quiz_questions q on q.id = a.question_id
+        join learning_sessions s on s.id = q.session_id
+        where s.course_id = $1 and a.band is not null
+        order by a.graded_at, a.id
+        """,
+        course_id,
+    )
+
+
+async def _write_save_nudge(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """Keyed on (course, session, stall, level): a retried run writes once."""
+    await conn.execute(
+        """
+        insert into nudges (
+            course_id, session_index, stall_key, policy_id, level, anchor_kind, anchor_day,
+            due_at, sent_at, dropped_reason, model_line_used, created_at
+        )
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        on conflict (course_id, session_index, stall_key, level) do nothing
+        """,
+        payload["course_id"],
+        payload["session_index"],
+        payload["stall_key"],
+        payload["policy_id"],
+        payload["level"],
+        payload["anchor_kind"],
+        _jsonable_date(payload["anchor_day"]),
+        _jsonable_instant(payload["due_at"]),
+        _jsonable_instant(payload.get("sent_at")),
+        payload.get("dropped_reason"),
+        payload.get("model_line_used", False),
+        now,
+    )
+
+
+async def _write_save_replan_proposal(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """ADR 0019 decision 5. A new proposal replaces a pending one."""
+    await conn.execute(
+        """
+        update replan_proposals set status = 'replaced', status_reason = 'replaced',
+            decided_at = $2
+        where course_id = $1 and status = 'pending' and id <> $3
+        """,
+        payload["course_id"],
+        now,
+        payload["id"],
+    )
+    await conn.execute(
+        """
+        insert into replan_proposals (id, course_id, trigger, status, payload, created_at)
+        values ($1, $2, $3, 'pending', $4, $5)
+        on conflict (id) do nothing
+        """,
+        payload["id"],
+        payload["course_id"],
+        payload["trigger"],
+        payload["payload"],
+        _jsonable_instant(payload.get("created_at")) or now,
+    )
+
+
+async def _write_set_replan_status(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """Only a pending proposal changes status, so a reminder or a lapse that
+    arrives after an approval does nothing (WR-AC-16)."""
+    if payload.get("reminded"):
+        await conn.execute(
+            "update replan_proposals set reminded_at = $2 where id = $1 and status = 'pending'",
+            payload["proposal_id"],
+            now,
+        )
+        return
+    await conn.execute(
+        """
+        update replan_proposals set status = $2, status_reason = $3, decided_at = $4
+        where id = $1 and status = 'pending'
+        """,
+        payload["proposal_id"],
+        payload["status"],
+        payload.get("reason"),
+        now,
+    )
+
+
+async def _write_lapse_replan_proposals(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    await conn.execute(
+        """
+        update replan_proposals set status = 'lapsed', status_reason = $2, decided_at = $3
+        where course_id = $1 and status = 'pending'
+        """,
+        payload["course_id"],
+        payload.get("reason", "paused"),
+        now,
+    )
+
+
+async def _next_syllabus_version(conn, *, session_id: int, content: Any, now: datetime) -> int:
+    """A new approved syllabus version, superseding the approved one before it
+    (ADR 0019 decision 7). Planner supersession flips only presented rows, so
+    this is its own op."""
+    version = await conn.fetchval(
+        "select coalesce(max(version), 0) + 1 from syllabus_versions where session_id = $1",
+        session_id,
+    )
+    await conn.execute(
+        """
+        update syllabus_versions set status = 'superseded', superseded_at = $2
+        where session_id = $1 and status = 'approved'
+        """,
+        session_id,
+        now,
+    )
+    await conn.execute(
+        """
+        insert into syllabus_versions (session_id, version, status, content, presented_at,
+            created_at)
+        values ($1, $2, 'approved', $3, $4, $4)
+        """,
+        session_id,
+        version,
+        content,
+        now,
+    )
+    return version
+
+
+async def _write_save_approved_syllabus_version(
+    conn, payload: dict[str, Any], *, now: datetime
+) -> None:
+    version = await _next_syllabus_version(
+        conn, session_id=payload["session_id"], content=payload["content"], now=now
+    )
+    await conn.execute(
+        "update courses set syllabus_version = $2, updated_at = $3 where id = $1",
+        payload["course_id"],
+        version,
+        now,
+    )
+
+
+async def _write_apply_replan(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """ADR 0019 decision 7, in one commit. Applies only a proposal that is
+    still pending, so an approval racing a lapse or a replacement applies it
+    once or not at all, and never the replacement (WR-AC-16)."""
+    claimed = await conn.fetchval(
+        """
+        update replan_proposals set status = 'approved', status_reason = $2, decided_at = $3
+        where id = $1 and status = 'pending'
+        returning id
+        """,
+        payload["proposal_id"],
+        payload.get("via", "command"),
+        now,
+    )
+    if claimed is None:
+        return
+    for topic in payload["topics"]:
+        await conn.execute(
+            "update topics set scheduled_day = $3 where course_id = $1 and position = $2",
+            payload["course_id"],
+            topic["position"],
+            topic["scheduled_day"],
+        )
+    version = await _next_syllabus_version(
+        conn, session_id=payload["session_id"], content=payload["content"], now=now
+    )
+    await conn.execute(
+        """
+        update courses
+        set estimated_days = $2, estimated_end_date = $3, syllabus_version = $4,
+            review_cap = $5, updated_at = $6
+        where id = $1
+        """,
+        payload["course_id"],
+        payload["estimated_days"],
+        _jsonable_date(payload["estimated_end_date"]),
+        version,
+        payload["review_cap"],
+        now,
+    )
+    for position in payload.get("reinforce", []):
+        await conn.execute(
+            """
+            insert into review_state (course_id, topic_position, box, due_date, updated_at)
+            values ($1, $2, 1, $3, $4)
+            on conflict (course_id, topic_position) do update
+            set box = 1, due_date = excluded.due_date, updated_at = excluded.updated_at
+            """,
+            payload["course_id"],
+            position,
+            _jsonable_date(payload["review_due"]),
+            now,
+        )
+    await conn.execute(
+        "update replan_proposals set applied_version = $2 where id = $1",
+        payload["proposal_id"],
+        version,
+    )
+
+
+async def _write_save_verdict(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """ADR 0020 decisions 4 and 5. ``decision`` keeps its ingest meaning; a
+    skip sets the separate flag, which ``topic_reading`` honours."""
+    await conn.execute(
+        """
+        update read_list_items
+        set verdict = $2, verdict_justification = $3, core_ideas = $4, verdict_model = $5,
+            verified_at = $6, not_recommended = $7
+        where id = $1
+        """,
+        payload["item_id"],
+        payload["verdict"],
+        payload["justification"],
+        payload["core_ideas"],
+        payload.get("model"),
+        now,
+        payload["verdict"] == "skip",
+    )
+
+
+async def _write_add_alternative(conn, payload: dict[str, Any], *, now: datetime) -> None:
+    """ADR 0020 decision 7. A confirmed alternative, with its course and topic
+    set so lessons find it. Keyed on (session, url), so a retry writes once."""
+    await conn.execute(
+        """
+        insert into read_list_items (
+            session_id, course_id, topic_id, topic_index, url, url_canonical, domain, title,
+            extract, extract_truncated, score, score_relative, decision, reason, judge,
+            retrieved_at, created_at
+        )
+        values (
+            $1, $2, (select id from topics where course_id = $2 and position = $3), $3, $4, $5,
+            $6, $7, $8, $9, $10, $11, 'accepted', 'verifier_alternative', $12, $13, $13
+        )
+        on conflict (session_id, url_canonical) do nothing
+        """,
+        payload["session_id"],
+        payload["course_id"],
+        payload["topic_position"],
+        payload["url"],
+        payload["url_canonical"],
+        payload["domain"],
+        payload.get("title"),
+        payload.get("extract"),
+        payload.get("extract_truncated", False),
+        payload.get("score"),
+        payload.get("score_relative"),
+        payload.get("judge", "score"),
+        now,
+    )
+
+
 _DOMAIN_WRITERS = {
     DomainOp.SAVE_SESSION: _write_save_session,
     DomainOp.SAVE_SYLLABUS_VERSION: _write_save_syllabus_version,
@@ -2115,6 +2477,14 @@ _DOMAIN_WRITERS = {
     DomainOp.FORGET_FACT: _write_forget_fact,
     DomainOp.MARK_FACT_DELETED: _write_mark_fact_deleted,
     DomainOp.SAVE_CALENDAR_REQUEST: _write_save_calendar_request,
+    DomainOp.SAVE_NUDGE: _write_save_nudge,
+    DomainOp.SAVE_REPLAN_PROPOSAL: _write_save_replan_proposal,
+    DomainOp.SET_REPLAN_STATUS: _write_set_replan_status,
+    DomainOp.LAPSE_REPLAN_PROPOSALS: _write_lapse_replan_proposals,
+    DomainOp.APPLY_REPLAN: _write_apply_replan,
+    DomainOp.SAVE_VERDICT: _write_save_verdict,
+    DomainOp.ADD_ALTERNATIVE: _write_add_alternative,
+    DomainOp.SAVE_APPROVED_SYLLABUS_VERSION: _write_save_approved_syllabus_version,
 }
 
 
@@ -2156,4 +2526,6 @@ ALL_TABLES = (
     "review_state",
     "learner_facts",
     "calendar_connections",
+    "nudges",
+    "replan_proposals",
 )

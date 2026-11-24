@@ -229,6 +229,24 @@ class Settings(BaseSettings):
         default_factory=lambda: [30, 120, 600, 1800]
     )
 
+    # -------------------------------------- ADR 0006 Part 5, parameters 38-48
+    # Phase 4. Accepted as one set on 2026-11-24.
+    nudge_first_delay_hours: float = 2.0  # 38, ADR 0018
+    # 39 is a rule rather than a number: nudges 2 and 3 take a slot picker
+    # slot on their day, not before the current time.
+    nudge_policy_id: str = "escalating-daily-v1"  # 40, checked at startup
+    replan_max_total_shift_days: int = 3  # 41, ADR 0019, total from first approval
+    replan_reminder_hours: int = 24  # 42
+    replan_merge_window_days: int = 2  # 43
+    replan_min_runway_days: int = 3  # 44
+    verifier_alternatives: int = 2  # 45, ADR 0020
+    verifier_confirm_minutes: int = 10  # 46
+    replan_review_cap: int = 3  # 47
+    verifier_max_searches: int = 1  # 48
+    verifier_max_fetches: int = 6  # 48
+    # PRD section 5.3: the weekly re-plan. A week is 7 active days (ADR 0019).
+    replan_interval_days: int = 7
+
     # Vendors. Hosted mem0 (ADR 0013) and Google Calendar (ADR 0015), both
     # hand-rolled on httpx. An empty key logs CRITICAL at startup and the
     # session engine degrades to topic-keyed recall and the fixed slot.

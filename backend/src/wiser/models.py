@@ -229,6 +229,15 @@ class DomainOp(StrEnum):
     FORGET_FACT = "forget_fact"
     MARK_FACT_DELETED = "mark_fact_deleted"
     SAVE_CALENDAR_REQUEST = "save_calendar_request"
+    # Phase 4, ADRs 0018 to 0020.
+    SAVE_NUDGE = "save_nudge"
+    SAVE_REPLAN_PROPOSAL = "save_replan_proposal"
+    SET_REPLAN_STATUS = "set_replan_status"
+    LAPSE_REPLAN_PROPOSALS = "lapse_replan_proposals"
+    APPLY_REPLAN = "apply_replan"
+    SAVE_VERDICT = "save_verdict"
+    ADD_ALTERNATIVE = "add_alternative"
+    SAVE_APPROVED_SYLLABUS_VERSION = "save_approved_syllabus_version"
 
 
 @dataclass(frozen=True)
@@ -308,6 +317,14 @@ class TaskSlot(StrEnum):
     QUIZ_QUESTIONS = "quiz_questions"
     QUIZ_GRADING = "quiz_grading"
     FREEFORM_ANSWER = "freeform_answer"
+    # Phase 4 (ADR 0017 decision 7). Every one carries the course's run
+    # budget scope and checks the ceiling first, degrading rather than
+    # pausing the course (decision 6).
+    NUDGE_LINE = "nudge_line"
+    REPLAN = "replan"
+    APPROVAL_INTENT = "approval_intent"
+    VERIFY_INTENT = "verify_intent"
+    VERIFY_GRADE = "verify_grade"
 
 
 class CostSource(StrEnum):
@@ -655,6 +672,16 @@ class CourseRecord:
     ended_at: datetime | None = None
     spend_paused_seconds: int = 0
     approved_at: datetime | None = None
+    # Phase 4. The one pending request (ADR 0017 decision 3), the weekly
+    # clock and review cap (ADR 0019), the first approval's figures, which a
+    # re-plan never changes (ADR 0019 decision 9), and the planner session
+    # the read list is keyed on (ADR 0020 decision 7).
+    session_id: int | None = None
+    pending_request: dict[str, Any] | None = None
+    next_weekly_at: datetime | None = None
+    review_cap: int | None = None
+    first_estimated_days: int | None = None
+    first_end_date: date | None = None
 
     @property
     def live(self) -> bool:
@@ -670,11 +697,17 @@ class ContinuationOwner(StrEnum):
 
     PLANNER = "planner"
     SESSION = "session"
+    # Phase 4, ADR 0017 decision 1.
+    NUDGE = "nudge"
+    REPLAN = "replan"
+    VERIFIER = "verifier"
 
 
 class PauseReason(StrEnum):
     LEARNER = "learner"
     SPEND = "spend"
+    # ADR 0018 decision 8. Three local days without progress.
+    MISSED = "missed"
 
 
 class LearningStatus(StrEnum):
@@ -742,6 +775,20 @@ class LearningSession:
     step_attempts: int = 0
     last_error: str | None = None
     data: dict[str, Any] = field(default_factory=dict)
+    # ADR 0018 decision 2. Leaving the first step, an answer, or a skip.
+    # Chatter and commands are not progress.
+    last_progress_at: datetime | None = None
+
+    @property
+    def anchor_at(self) -> datetime:
+        """When the current stall began: the latest of the check-in's first
+        delivery, the last progress, and a resume that re-armed the cadence
+        (``data["nudge_anchor_at"]``, which is not progress)."""
+        resumed = self.data.get("nudge_anchor_at")
+        candidates = [self.first_delivered_at, self.last_progress_at]
+        if resumed:
+            candidates.append(datetime.fromisoformat(str(resumed)))
+        return max(c for c in candidates if c is not None)
 
 
 @dataclass(frozen=True)

@@ -119,6 +119,30 @@ class Event(StrEnum):
     CALENDAR_DISCONNECTED = "calendar_disconnected"
     CALENDAR_RECONNECT_REQUESTED = "calendar_reconnect_requested"
 
+    # docs/metrics/nudge-policy_tracking_plan.md, five events.
+    NUDGE_SENT = "nudge_sent"
+    NUDGE_DROPPED = "nudge_dropped"
+    STALL_ENDED = "stall_ended"
+    COURSE_PAUSED_FOR_MISSED = "course_paused_for_missed"
+    NUDGE_GUARD_EXITED = "nudge_guard_exited"
+
+    # docs/metrics/weekly-replan_tracking_plan.md, seven events.
+    WEEKLY_SUMMARY_SENT = "weekly_summary_sent"
+    REPLAN_PROPOSED = "replan_proposed"
+    REPLAN_DISCARDED = "replan_discarded"
+    REPLAN_REMINDED = "replan_reminded"
+    REPLAN_APPROVED = "replan_approved"
+    REPLAN_LAPSED = "replan_lapsed"
+    TOPIC_REINFORCED = "topic_reinforced"
+
+    # docs/metrics/material-verifier_tracking_plan.md, six events.
+    VERIFY_REQUESTED = "verify_requested"
+    VERIFY_CONFIRMATION_OFFERED = "verify_confirmation_offered"
+    SOURCE_VERIFIED = "source_verified"
+    SOURCE_UNREADABLE = "source_unreadable"
+    ALTERNATIVES_OFFERED = "alternatives_offered"
+    ALTERNATIVES_RESOLVED = "alternatives_resolved"
+
 
 # Constraint 4. Anything matching these names is stripped before emission,
 # as a backstop against a careless call site.

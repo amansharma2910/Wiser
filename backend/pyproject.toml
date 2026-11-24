@@ -114,6 +114,10 @@ source_modules = [
     "wiser.session",
     "wiser.calendar",
     "wiser.memory",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = [
     "wiser.api",
@@ -138,6 +142,10 @@ source_modules = [
     "wiser.transport.drain",
     "wiser.session",
     "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = ["wiser.channels.telegram"]
 
@@ -157,6 +165,10 @@ source_modules = [
     "wiser.gateway.service",
     "wiser.session",
     "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = ["wiser.gateway.openrouter"]
 
@@ -171,6 +183,10 @@ source_modules = [
     "wiser.gateway.service",
     "wiser.session",
     "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = ["wiser.research.exa"]
 
@@ -186,6 +202,10 @@ source_modules = [
     "wiser.session",
     "wiser.planner",
     "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = ["wiser.calendar.google"]
 
@@ -198,5 +218,32 @@ source_modules = [
     "wiser.session",
     "wiser.planner",
     "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
 ]
 forbidden_modules = ["wiser.memory.mem0"]
+
+# ADR 0017 decision 1. The three Phase 4 owners never import one another, and
+# none imports the session engine's service: each may read its pure rules in
+# wiser.session.state, and shares helpers only through wiser.owner_support.
+[[tool.importlinter.contracts]]
+name = "P4-AC-7: the Phase 4 owners are independent of one another"
+type = "independence"
+modules = [
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
+]
+
+[[tool.importlinter.contracts]]
+name = "P4-AC-7: no Phase 4 owner imports the session engine's service"
+type = "forbidden"
+source_modules = [
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
+    "wiser.owner_support",
+]
+forbidden_modules = ["wiser.session.service"]
