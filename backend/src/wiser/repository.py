@@ -2142,6 +2142,18 @@ async def pending_reminder(conn: asyncpg.Connection, course_id: int) -> asyncpg.
     )
 
 
+async def next_nudge_timer(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
+    """The course's next pending nudge or pause timer, for /status."""
+    return await conn.fetchrow(
+        """
+        select due_at, payload from timers
+        where status = 'pending' and kind = 'nudge' and (payload ->> 'course_id')::bigint = $1
+        order by due_at limit 1
+        """,
+        course_id,
+    )
+
+
 async def course_read_list(conn: asyncpg.Connection, course_id: int) -> list[asyncpg.Record]:
     """The read list as /verify numbers it: accepted items, by topic then id."""
     return await conn.fetch(

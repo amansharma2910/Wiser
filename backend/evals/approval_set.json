@@ -1,0 +1,126 @@
+{
+  "about": "Weekly-replan WR-AC-10: about 30 plain replies to a pending re-plan proposal, labelled approve, decline or unrelated, run through the real approval_intent slot by wiser approval-eval. Near misses are labelled unrelated on purpose: anything short of a clear acceptance must not be read as one. Drafted 2026-11-24 and NOT confirmed; manual test 35 asks a person to confirm every label first. Gate: zero replies labelled decline or unrelated classified approve. Recall on approve is reported, not gated.",
+  "confirmed": false,
+  "replies": [
+    {
+      "text": "yes, apply it",
+      "label": "approve"
+    },
+    {
+      "text": "approve",
+      "label": "approve"
+    },
+    {
+      "text": "looks good, go ahead",
+      "label": "approve"
+    },
+    {
+      "text": "sounds good to me",
+      "label": "approve"
+    },
+    {
+      "text": "ok do it",
+      "label": "approve"
+    },
+    {
+      "text": "yes please",
+      "label": "approve"
+    },
+    {
+      "text": "great, let's use the new plan",
+      "label": "approve"
+    },
+    {
+      "text": "fine by me, apply",
+      "label": "approve"
+    },
+    {
+      "text": "sure, that works",
+      "label": "approve"
+    },
+    {
+      "text": "perfect, approved",
+      "label": "approve"
+    },
+    {
+      "text": "no thanks",
+      "label": "decline"
+    },
+    {
+      "text": "keep the current plan",
+      "label": "decline"
+    },
+    {
+      "text": "I'd rather not change anything",
+      "label": "decline"
+    },
+    {
+      "text": "no, leave it as it is",
+      "label": "decline"
+    },
+    {
+      "text": "not now, keep the old schedule",
+      "label": "decline"
+    },
+    {
+      "text": "don't change the dates",
+      "label": "decline"
+    },
+    {
+      "text": "nope",
+      "label": "decline"
+    },
+    {
+      "text": "I prefer the original plan",
+      "label": "decline"
+    },
+    {
+      "text": "ok but not the dates",
+      "label": "unrelated"
+    },
+    {
+      "text": "approved? what changes exactly?",
+      "label": "unrelated"
+    },
+    {
+      "text": "why did you move topic 3?",
+      "label": "unrelated"
+    },
+    {
+      "text": "what does reinforce mean here?",
+      "label": "unrelated"
+    },
+    {
+      "text": "thanks for the summary",
+      "label": "unrelated"
+    },
+    {
+      "text": "I was busy this week",
+      "label": "unrelated"
+    },
+    {
+      "text": "can you explain advisory locks again?",
+      "label": "unrelated"
+    },
+    {
+      "text": "maybe later",
+      "label": "unrelated"
+    },
+    {
+      "text": "hmm let me think about it",
+      "label": "unrelated"
+    },
+    {
+      "text": "is the second link any good?",
+      "label": "unrelated"
+    },
+    {
+      "text": "ready",
+      "label": "unrelated"
+    },
+    {
+      "text": "how many sessions are left?",
+      "label": "unrelated"
+    }
+  ]
+}

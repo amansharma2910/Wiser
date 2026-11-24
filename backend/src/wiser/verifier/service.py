@@ -38,6 +38,7 @@ from wiser.models import (
     DomainWrite,
     EventRecord,
     ResearchUsage,
+    RunOutcome,
     TaskSlot,
 )
 from wiser.owner_support import OwnerBase, OwnerContext, instant
@@ -297,7 +298,7 @@ class Verifier(OwnerBase):
                 TaskSlot.VERIFY_INTENT,
                 schema=VerifyIntent,
                 system=INTENT_SYSTEM,
-                prompt=f"Read list:\n{listing}\n\nMessage: {text}",
+                prompt=intent_prompt(listing, text),
                 **self.budget(ctx),
             )
         except (ModelError, TimeoutError, SpendCeilingError):
@@ -423,6 +424,39 @@ class Verifier(OwnerBase):
         self.say(ctx, _report(graded, index, stored=False), inbound_at=inbound_at)
         if result.verdict == "skip":
             await self._offer(ctx, item, index, inbound_at=inbound_at, now=now)
+
+    async def preview(self, index: int, *, now: datetime) -> dict[str, Any]:
+        """Material-verifier S2. Grade read-list item ``index`` against the
+        real gateway with nothing stored or sent (``wiser verify-source``)."""
+        ctx = self.context(RunOutcome())
+        course = await self.load(ctx)
+        if course is None:
+            return {"error": "no live course"}
+        items = await self._items(ctx)
+        if not 1 <= index <= len(items):
+            return {"error": f"no reading {index}; the list has {len(items)}"}
+        item = items[index - 1]
+        extract, truncated, fetched = await self._content(item)
+        if not extract:
+            return {"error": "the source could not be read", "fetched": fetched}
+        titles = await self._titles(course.id)
+        result = await self._gateway.structured(
+            TaskSlot.VERIFY_GRADE,
+            schema=Verdict,
+            system=GRADE_SYSTEM,
+            prompt=_grade_prompt(course, item, titles, extract),
+            **self.budget(ctx),
+        )
+        return {
+            "item": index,
+            "title": item["title"] or item["url"],
+            "verdict": result.verdict,
+            "justification": result.justification,
+            "core_ideas": result.core_ideas,
+            "extract_truncated": truncated,
+            "fetched": fetched,
+            "stored_verdict": item["verdict"],
+        }
 
     async def _content(self, item) -> tuple[str, bool, bool]:
         """M4. The stored extract as stored; one fetch only when it is empty."""
@@ -716,13 +750,34 @@ def _report(item, index: int, *, stored: bool) -> str:
 
 
 def _grade_prompt(course: CourseRecord, item, titles: dict[int, str], extract: str) -> str:
+    return grade_prompt(
+        concept=course.concept,
+        level=course.level,
+        goal=course.goal,
+        minutes=course.minutes_per_day,
+        topic=titles.get(item["topic_position"], ""),
+        title=item["title"] or item["url"],
+        extract=extract,
+    )
+
+
+def grade_prompt(
+    *, concept: str, level: str, goal: str, minutes: int, topic: str, title: str, extract: str
+) -> str:
+    """Shared with ``wiser verify-eval``, so the gate grades with the real
+    prompt."""
     return "\n".join(
         [
-            f"Course: {course.concept}. Learner level: {course.level}. Goal: {course.goal}. "
-            f"Time: {course.minutes_per_day} minutes a day.",
-            f"Topic: {titles.get(item['topic_position'], '')}",
-            f"Source title: {item['title'] or item['url']}",
+            f"Course: {concept}. Learner level: {level}. Goal: {goal}. "
+            f"Time: {minutes} minutes a day.",
+            f"Topic: {topic}",
+            f"Source title: {title}",
             "Source text:",
             extract,
         ]
     )
+
+
+def intent_prompt(listing: str, text: str) -> str:
+    """Shared with ``wiser verify-intent-eval``."""
+    return f"Read list:\n{listing}\n\nMessage: {text}"

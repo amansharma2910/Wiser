@@ -16,6 +16,7 @@ engine pauses for spend.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -36,6 +37,7 @@ from wiser.models import (
     RunOutcome,
 )
 from wiser.repository import live_course, open_learning_session
+from wiser.session.state import is_question
 
 
 @dataclass
@@ -197,3 +199,17 @@ def instant(value: Any) -> datetime | None:
     if not value:
         return None
     return value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+
+
+# ADR 0017 decision 3, the verify intent gate's lexical prefilter: reading
+# words or a list number. With ``is_question`` it keeps chatter off the model.
+_VERIFY_HINT = re.compile(
+    r"\b(read(ing|ings)?|link|links|source|sources|article|articles|page|"
+    r"first|second|third|fourth|fifth|number \d+|item \d+|#\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def verify_gate(text: str) -> bool:
+    """Whether a message may be a plain-language verify request."""
+    return is_question(text) or bool(_VERIFY_HINT.search(text))

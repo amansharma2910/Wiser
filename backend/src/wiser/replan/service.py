@@ -41,10 +41,11 @@ from wiser.models import (
     LearningStatus,
     MessageReason,
     PauseReason,
+    RunOutcome,
     TaskSlot,
     TimerRequest,
 )
-from wiser.owner_support import OwnerBase, OwnerContext, instant
+from wiser.owner_support import OwnerBase, OwnerContext, instant, verify_gate
 from wiser.planner.files import CourseFiles
 from wiser.replan import rules
 from wiser.repository import (
@@ -290,29 +291,14 @@ class Replanner(OwnerBase):
         course = ctx.course
         assert course is not None  # noqa: S101  loaded by the caller
         summary: rules.Summary = state["summary"]
-        cap_end = (course.first_end_date or course.estimated_end_date) + timedelta(
-            days=self._settings.replan_max_total_shift_days
-        )
         try:
-            draft = await self._gateway.structured(
-                TaskSlot.REPLAN,
-                schema=ReplanDraft,
-                system=REPLAN_SYSTEM,
-                prompt=_replan_prompt(course, state, summary, cap_end=cap_end),
-                **self.budget(ctx),
-            )
+            proposal = await self._draft(ctx, course, state)
         except (ModelError, TimeoutError, SpendCeilingError) as exc:
             log.warning("re-plan generation failed", extra={"error_class": type(exc).__name__})
             ctx.scratch["no_proposal"] = (
                 "spend" if isinstance(exc, SpendCeilingError) else "model_error"
             )
             return None
-        proposal = rules.Proposal(
-            topics=[(t.position, t.scheduled_day) for t in draft.topics],
-            reinforce=sorted(set(draft.reinforce)),
-            estimated_days=draft.estimated_days,
-            explanation=draft.explanation,
-        )
         errors = self._errors(course, state, proposal)
         if errors:
             self._telemetry.emit(
@@ -373,6 +359,46 @@ class Replanner(OwnerBase):
             return text
         return f"Here is a suggested plan for the days you have left.\n\n{text}"
 
+    async def _draft(self, ctx: OwnerContext, course: CourseRecord, state: dict) -> rules.Proposal:
+        """The one model call (M5). Raises the gateway's errors."""
+        cap_end = (course.first_end_date or course.estimated_end_date) + timedelta(
+            days=self._settings.replan_max_total_shift_days
+        )
+        draft = await self._gateway.structured(
+            TaskSlot.REPLAN,
+            schema=ReplanDraft,
+            system=REPLAN_SYSTEM,
+            prompt=_replan_prompt(course, state, state["summary"], cap_end=cap_end),
+            **self.budget(ctx),
+        )
+        return rules.Proposal(
+            topics=[(t.position, t.scheduled_day) for t in draft.topics],
+            reinforce=sorted(set(draft.reinforce)),
+            estimated_days=draft.estimated_days,
+            explanation=draft.explanation,
+        )
+
+    async def preview(self, *, now: datetime) -> dict[str, Any]:
+        """Weekly-replan S2. The summary and a re-plan for the live course,
+        generated against the real gateway and validated, with nothing stored
+        or sent. For tuning the prompt (``wiser replan-preview``)."""
+        ctx = self.context(RunOutcome())
+        course = await self.load(ctx)
+        if course is None:
+            return {"error": "no live course"}
+        state = await self._state(course, now=now)
+        proposal = await self._draft(ctx, course, state)
+        end = rules.fitted_end(
+            state["today"], proposal.estimated_days - state["closed"], course.active_days
+        )
+        return {
+            "summary": state["summary"].__dict__,
+            "proposal": proposal.__dict__,
+            "fitted_end_date": end.isoformat(),
+            "first_end_date": (course.first_end_date or course.estimated_end_date).isoformat(),
+            "errors": self._errors(course, state, proposal),
+        }
+
     def _errors(self, course: CourseRecord, state: dict, proposal: rules.Proposal) -> list[str]:
         return rules.validate(
             proposal,
@@ -425,7 +451,7 @@ class Replanner(OwnerBase):
                 TaskSlot.APPROVAL_INTENT,
                 schema=ApprovalIntent,
                 system=APPROVAL_SYSTEM,
-                prompt=f"The learner replied: {text}",
+                prompt=approval_prompt(text),
                 **self.budget(ctx),
             )
         except (ModelError, TimeoutError, SpendCeilingError):
@@ -452,6 +478,18 @@ class Replanner(OwnerBase):
                 {"course_id": course.id, "proposal_id": pending["id"], "reason": "declined"},
             )
             self.say(ctx, "Understood. The current plan stands.", inbound_at=inbound_at)
+        elif verify_gate(text):
+            # Known limit closed on 2026-11-24: a message the approval gate
+            # took but the classifier found nothing in still gets the verify
+            # gate it would otherwise have reached. The verifier hands it on
+            # to the session engine if it is not a request either.
+            self.continuation(
+                ctx,
+                ContinuationOwner.VERIFIER,
+                purpose="intent",
+                text=text[:1000],
+                inbound_at=inbound_at.isoformat(),
+            )
         else:
             self.hand_back(ctx, text=text, inbound_at=inbound_at)
 
@@ -704,6 +742,11 @@ def _proposal_text(body: dict, *, titles: dict[int, str]) -> str:
         "Reply /approve to apply. Until then the current plan continues.",
     ]
     return "\n".join(lines)
+
+
+def approval_prompt(text: str) -> str:
+    """Shared with ``wiser approval-eval``, so the gate tests the real prompt."""
+    return f"The learner replied: {text}"
 
 
 def _replan_prompt(course: CourseRecord, state: dict, summary: rules.Summary, *, cap_end) -> str:

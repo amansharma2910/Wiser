@@ -64,6 +64,7 @@ from wiser.models import (
     TimerRequest,
 )
 from wiser.nudge import schedule as nudges
+from wiser.nudge.policy import get_policy
 from wiser.planner.files import CourseFiles
 from wiser.planner.state import study_day_date
 from wiser.repository import (
@@ -76,6 +77,7 @@ from wiser.repository import (
     latest_graded_answer,
     learning_sessions,
     live_course,
+    next_nudge_timer,
     next_session_timer,
     open_learning_session,
     pending_proposal,
@@ -195,6 +197,23 @@ class SessionEngine:
     async def course_live(self, ctx: SessionContext) -> bool:
         await self._load(ctx)
         return ctx.course is not None
+
+    def observe(self, ctx: SessionContext, changes: dict[str, Any]) -> None:
+        """A Phase 4 owner changed the course earlier in this run. Reflect it
+        in memory, so later events in the batch see it (a missed pause, a
+        pending request), and drop this engine's own pending write of the same
+        columns, because the owner's change is the newer one. Known limit
+        closed on 2026-11-24."""
+        from dataclasses import replace
+
+        if ctx.course is None or not changes:
+            return
+        known = {k: v for k, v in changes.items() if hasattr(ctx.course, k)}
+        if "status" in known:
+            known["status"] = CourseStatus(known["status"])
+        for key in known:
+            ctx.course_state.pop(key, None)
+        ctx.course = replace(ctx.course, **known)
 
     async def view(self, ctx: SessionContext) -> tuple[CourseRecord | None, LearningSession | None]:
         """The live course and its open session, for the router's Phase 4
@@ -1536,22 +1555,49 @@ class SessionEngine:
             remaining_sessions=course.estimated_days - closed,
             active_days=course.active_days,
         )
-        self._reply(
-            ctx,
-            say.status(
-                concept=course.concept,
-                study_day=session.session_index
-                if session
-                else min(closed + 1, course.estimated_days),
-                total=course.estimated_days,
-                open_session=open_text,
-                next_at=pending["due_at"].astimezone(self.tz) if pending else None,
-                projected=projected,
-                approved=course.estimated_end_date,
-                paused=course.status is CourseStatus.PAUSED,
-            ),
-            inbound_at,
+        text = say.status(
+            concept=course.concept,
+            study_day=session.session_index if session else min(closed + 1, course.estimated_days),
+            total=course.estimated_days,
+            open_session=open_text,
+            next_at=pending["due_at"].astimezone(self.tz) if pending else None,
+            projected=projected,
+            approved=course.estimated_end_date,
+            paused=course.status is CourseStatus.PAUSED,
         )
+        extra = await self._accountability_status(ctx, now=now)
+        self._reply(ctx, text + ("\n\n" + "\n".join(extra) if extra else ""), inbound_at)
+
+    async def _accountability_status(self, ctx: SessionContext, *, now: datetime) -> list[str]:
+        """Nudge-policy S1 and weekly-replan S1: the next reminder and when a
+        pause would follow, a pending plan change, the next weekly summary,
+        and how much the end date can still move."""
+        course, session = ctx.course, ctx.session
+        assert course is not None  # noqa: S101  checked by the caller
+        lines: list[str] = []
+        async with self._db.acquire() as conn:
+            nudge = await next_nudge_timer(conn, course.id)
+            pending = await pending_proposal(conn, course.id)
+        if nudge is not None and course.status is CourseStatus.ACTIVE:
+            if nudge["payload"].get("purpose") == "pause":
+                lines.append(
+                    f"With no progress, the course pauses on {self._when(nudge['due_at'])}."
+                )
+            else:
+                lines.append(f"Next reminder: {self._when(nudge['due_at'])}.")
+                if session is not None and session.step in _WAITING:
+                    policy = get_policy(self._settings.nudge_policy_id)
+                    pause = policy.pause_at(anchor_at=session.anchor_at, tz=self.tz)
+                    lines.append(f"With no progress, the course pauses on {self._when(pause)}.")
+        if pending is not None:
+            lines.append("A suggested plan change is waiting. Reply /approve to apply it.")
+        if course.next_weekly_at is not None and course.status is CourseStatus.ACTIVE:
+            lines.append(f"Next weekly summary: {self._when(course.next_weekly_at)}.")
+        if course.first_end_date is not None:
+            cap = course.first_end_date + timedelta(days=self._settings.replan_max_total_shift_days)
+            left = max((cap - course.estimated_end_date).days, 0)
+            lines.append(f"A re-plan can still move the end date by up to {left} days.")
+        return lines
 
     async def _pause(self, ctx: SessionContext, *, inbound_at: datetime, now: datetime) -> None:
         """M9 and SE-AC-7. Check-ins stop; an open session stays open."""

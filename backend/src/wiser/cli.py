@@ -19,6 +19,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from wiser.calendar.tokens import TokenCipher
+from wiser.cli_accountability import register as register_accountability
 from wiser.cli_learning import register as register_learning
 from wiser.factories import build_channel
 from wiser.gateway.fake import FakeModelClient
@@ -579,6 +580,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="discard queued updates. Never use this during a drain.",
     )
     _LEARNING_COMMANDS.update(register_learning(sub))
+    _LEARNING_COMMANDS.update(register_accountability(sub))
     return parser
 
 

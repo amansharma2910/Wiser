@@ -1,0 +1,117 @@
+{
+  "about": "Material-verifier MV-AC-13 and PRD section 8.2: 10 read-list sources with a course context and an expected verdict, run through the real verify_grade slot by wiser verify-eval. Labels were drafted on 2026-11-24 before the grader saw the sources, and are NOT confirmed. Manual test 35 asks a person to confirm or correct every label before the gate is trusted, and never to change a label to make the number pass. Set confirmed to true only after that review. Gate: at least 8 of 10 (a recorded deviation from the PRD's 85 percent).",
+  "confirmed": false,
+  "gate": 8,
+  "sources": [
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "What an advisory lock is",
+      "title": "Advisory Locks (PostgreSQL documentation)",
+      "label": "worth_reading",
+      "why": "Primary source, accurate, at the right level for the topic.",
+      "extract": "PostgreSQL provides a means for creating locks that have application-defined meanings. These are called advisory locks, because the system does not enforce their use; it is up to the application to use them correctly. Advisory locks can be useful for locking strategies that are an awkward fit for the MVCC model. There are two ways to acquire an advisory lock in PostgreSQL: at session level or at transaction level. Once acquired at session level, an advisory lock is held until explicitly released or the session ends. Transaction-level lock requests are automatically released at the end of the transaction, and there is no explicit unlock operation. Advisory locks are identified by a 64-bit key or by two 32-bit keys chosen by the application. Like all locks in PostgreSQL, a complete list of advisory locks currently held by any session can be found in the pg_locks system view."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "Coordinating workers with locks",
+      "title": "Running a cron job on one worker with pg_try_advisory_lock",
+      "label": "worth_reading",
+      "why": "Practical, correct and directly about the learner's goal.",
+      "extract": "When you scale a web app to three instances, every instance runs your nightly cleanup job, and the job now runs three times. A simple fix is to take an advisory lock before the job runs. Call SELECT pg_try_advisory_lock(42); if it returns true, this instance runs the job; if false, another instance already holds the lock, so skip. Use the try variant rather than pg_advisory_lock, which would block and make the other instances wait instead of skipping. Release the lock with pg_advisory_unlock(42) when the job finishes, or use pg_try_advisory_xact_lock inside a transaction so the release is automatic. Pick a fixed key per job and document it, because two unrelated jobs that share a key will block each other."
+    },
+    {
+      "concept": "CSS grid layout",
+      "level": "beginner",
+      "goal": "build a responsive page layout",
+      "minutes": 30,
+      "topic": "Defining columns with grid-template-columns",
+      "title": "A beginner's guide to grid-template-columns",
+      "label": "worth_reading",
+      "why": "Clear, correct, on topic and pitched at a beginner.",
+      "extract": "grid-template-columns defines how many columns your grid has and how wide each one is. Write grid-template-columns: 200px 1fr; and you get a fixed 200 pixel sidebar beside a column that takes the remaining space. The fr unit means a fraction of the free space, so 1fr 2fr gives the second column twice the width of the first. To repeat a pattern, use repeat(): repeat(3, 1fr) makes three equal columns. For responsive layouts, repeat(auto-fit, minmax(200px, 1fr)) creates as many columns of at least 200 pixels as fit, and wraps the rest onto new rows, without a single media query."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "Session and transaction locks",
+      "title": "Session-level versus transaction-level advisory locks",
+      "label": "worth_reading",
+      "why": "Accurate on the exact distinction the topic covers, with the common pitfall.",
+      "extract": "Session-level advisory locks survive commits and rollbacks: once taken with pg_advisory_lock they stay held until you call pg_advisory_unlock or the connection closes. Transaction-level locks, taken with pg_advisory_xact_lock, are released automatically at commit or rollback and cannot be unlocked early. The pitfall with session-level locks is connection pooling: a pooled connection returned without unlocking still holds the lock, and the next request that borrows it inherits the lock silently. If your code runs through a pooler such as PgBouncer in transaction mode, prefer transaction-level locks."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "What an advisory lock is",
+      "title": "Everything about locking in PostgreSQL",
+      "label": "mixed",
+      "why": "Contains a correct section on advisory locks but most of it is about row and table locks, so it costs more time than the topic needs.",
+      "extract": "PostgreSQL offers many lock modes. Table-level locks range from ACCESS SHARE to ACCESS EXCLUSIVE, and each SQL command takes a particular mode: SELECT takes ACCESS SHARE, while ALTER TABLE usually takes ACCESS EXCLUSIVE. Row-level locks are taken by SELECT FOR UPDATE and FOR SHARE and conflict with concurrent updates. Deadlocks are detected automatically and one transaction is aborted. Page-level locks are also used internally. Finally, advisory locks are locks with application-defined meaning that the database does not enforce; they can be held at session or transaction level. The rest of this article returns to table lock conflicts and how to read the lock conflict matrix in detail."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "What an advisory lock is",
+      "title": "Inside the PostgreSQL lock manager",
+      "label": "mixed",
+      "why": "Accurate but written for engine developers, far above a beginner's level and goal.",
+      "extract": "The lock manager keeps a shared hash table of LOCK objects in shared memory, each keyed by a LOCKTAG. Advisory locks use the LOCKTAG_ADVISORY type with the key packed into the tag fields. A PROCLOCK object records each backend's hold on a lock. The fast-path mechanism lets weak relation locks bypass the shared table, but advisory locks always go through the main table. Partitioned lock-manager LWLocks reduce contention, with the partition chosen by hashing the tag. When max_locks_per_transaction is too low, acquiring many advisory locks can exhaust the shared lock table and raise out of shared memory errors."
+    },
+    {
+      "concept": "CSS grid layout",
+      "level": "beginner",
+      "goal": "build a responsive page layout",
+      "minutes": 30,
+      "topic": "Defining columns with grid-template-columns",
+      "title": "Flexbox or grid? A layout comparison",
+      "label": "mixed",
+      "why": "Partly relevant: half of it teaches flexbox, which is a different topic.",
+      "extract": "Flexbox lays items out in one dimension, a row or a column, and is ideal for navigation bars and centring. Use justify-content to distribute space along the main axis and align-items across it. flex: 1 lets an item grow. Grid works in two dimensions. Its grid-template-columns property sets the column tracks, for example 1fr 1fr 1fr for three equal columns. Most of this article walks through rebuilding a navigation bar with flexbox, then briefly shows the same bar in grid for comparison."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "Coordinating workers with locks",
+      "title": "10 amazing database tips every developer must know",
+      "label": "skip",
+      "why": "SEO filler: vague, no real content about advisory locks.",
+      "extract": "Databases are the backbone of modern applications! In this post we share ten amazing tips. Tip 1: always use indexes, they make things fast. Tip 2: locks are important, so use them wisely to avoid problems. Tip 3: back up your data regularly. Tip 4: choose the right database for your needs. Tip 5: monitor performance. Click here to download our free ebook with even more tips, and subscribe to our newsletter for weekly content about databases, cloud and AI."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "What an advisory lock is",
+      "title": "Using GET_LOCK for named locks in MySQL",
+      "label": "skip",
+      "why": "About MySQL, not Postgres. The function names and semantics differ, so it would mislead.",
+      "extract": "MySQL provides named locks through GET_LOCK(name, timeout), which returns 1 if the lock was obtained. Release it with RELEASE_LOCK(name). Since MySQL 5.7, a session can hold several named locks at once. Names are strings of up to 64 characters, and locks are released automatically when the session ends. IS_FREE_LOCK(name) checks whether a lock is free without taking it."
+    },
+    {
+      "concept": "Postgres advisory locks",
+      "level": "beginner",
+      "goal": "coordinate background workers in a small app",
+      "minutes": 30,
+      "topic": "Session and transaction locks",
+      "title": "Advisory locks explained simply",
+      "label": "skip",
+      "why": "Factually wrong: claims Postgres enforces advisory locks on tables and releases them when each query ends.",
+      "extract": "An advisory lock is a lock that PostgreSQL places on a table for you when you run a query, so other queries cannot change the same table. It is released automatically when the query finishes, so you never need to unlock it. Because Postgres enforces advisory locks itself, you do not need to check them in your application code. Use them whenever you update a table."
+    }
+  ]
+}

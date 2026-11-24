@@ -68,9 +68,10 @@ from wiser.models import (
     RunOutcome,
     TimerRequest,
 )
+from wiser.owner_support import verify_gate
 from wiser.planner.service import PLANNER_TIMER_KIND, Planner
 from wiser.session.service import SessionEngine
-from wiser.session.state import SESSION_TIMER_KIND, is_confirmation, is_question, is_ready
+from wiser.session.state import SESSION_TIMER_KIND, is_confirmation, is_ready
 
 log = get_logger(__name__)
 
@@ -85,19 +86,7 @@ SILENT_TIMER_KINDS = frozenset({"noop", "soak"})
 PHASE_ONE_TIMER_KINDS = frozenset({CHECKIN_TIMER_KIND, *SILENT_TIMER_KINDS})
 PHASE_FOUR_OWNERS = ("nudge", "replan", "verifier")
 
-# ADR 0017 decision 3, the verify intent gate's lexical prefilter: reading
-# words or a list number. With ``is_question`` it keeps chatter off the model.
-_VERIFY_HINT = re.compile(
-    r"\b(read(ing|ings)?|link|links|source|sources|article|articles|page|"
-    r"first|second|third|fourth|fifth|number \d+|item \d+|#\d+)\b",
-    re.IGNORECASE,
-)
 _PHASE_FOUR_COMMAND = re.compile(r"^/(verify|approve)(?:@\w+)?\b", re.IGNORECASE)
-
-
-def verify_gate(text: str) -> bool:
-    """Whether a message may be a plain-language verify request."""
-    return is_question(text) or bool(_VERIFY_HINT.search(text))
 
 
 VOICE_NOTE = (
@@ -169,7 +158,13 @@ class Handler:
             if owner == "planner" and await self._planner.handle(event, ctx, now=now):
                 continue
             if owner in self._owners:
-                if await self._owners[owner].handle(event, octx[owner], now=now):
+                handled = await self._owners[owner].handle(event, octx[owner], now=now)
+                if self._sessions is not None and sctx is not None:
+                    # The session engine sees what the owner changed, so a
+                    # pause or a pending request holds for the rest of the
+                    # batch (the reverse of the view handed to owners).
+                    self._sessions.observe(sctx, octx[owner].course_state)
+                if handled:
                     continue
                 # A Phase 4 owner declined a message: it routes on to the
                 # session engine (ADR 0017 decision 3).

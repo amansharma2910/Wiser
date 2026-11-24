@@ -1,0 +1,132 @@
+{
+  "about": "Material-verifier MV-AC-14: about 30 plain messages sent during a course with the read list below, labelled with the reading a message asks to verify, or null when it is not a verify request. Run through the real verify_intent slot by wiser verify-intent-eval. Advisory: a false positive costs a confirmation and a miss leaves /verify. Drafted 2026-11-24 and NOT confirmed.",
+  "confirmed": false,
+  "read_list": [
+    "Advisory Locks (PostgreSQL documentation)",
+    "Running a cron job on one worker with pg_try_advisory_lock",
+    "Session-level versus transaction-level advisory locks",
+    "Everything about locking in PostgreSQL"
+  ],
+  "messages": [
+    {
+      "text": "is the second link any good?",
+      "item": 2
+    },
+    {
+      "text": "check the first reading for me",
+      "item": 1
+    },
+    {
+      "text": "is the postgres documentation one worth my time?",
+      "item": 1
+    },
+    {
+      "text": "should I bother with the cron job article?",
+      "item": 2
+    },
+    {
+      "text": "how good is reading 3?",
+      "item": 3
+    },
+    {
+      "text": "can you verify number 4",
+      "item": 4
+    },
+    {
+      "text": "is #2 reliable?",
+      "item": 2
+    },
+    {
+      "text": "the last link looks long, is it worth reading?",
+      "item": 4
+    },
+    {
+      "text": "is the session versus transaction article any good?",
+      "item": 3
+    },
+    {
+      "text": "verify the third source please",
+      "item": 3
+    },
+    {
+      "text": "is the first source trustworthy?",
+      "item": 1
+    },
+    {
+      "text": "worth reading the 'everything about locking' one?",
+      "item": 4
+    },
+    {
+      "text": "is that pg_try_advisory_lock post accurate?",
+      "item": 2
+    },
+    {
+      "text": "rate reading 1",
+      "item": 1
+    },
+    {
+      "text": "is the fourth one any good or should I skip it?",
+      "item": 4
+    },
+    {
+      "text": "what is an advisory lock?",
+      "item": null
+    },
+    {
+      "text": "how do session locks differ from transaction locks?",
+      "item": null
+    },
+    {
+      "text": "thanks!",
+      "item": null
+    },
+    {
+      "text": "can you explain the second topic again?",
+      "item": null
+    },
+    {
+      "text": "are these links good?",
+      "item": null
+    },
+    {
+      "text": "where can I read more about locks?",
+      "item": null
+    },
+    {
+      "text": "I read the first link last night",
+      "item": null
+    },
+    {
+      "text": "the second session was hard",
+      "item": null
+    },
+    {
+      "text": "why do pooled connections keep locks?",
+      "item": null
+    },
+    {
+      "text": "can you find me a better article on deadlocks?",
+      "item": null
+    },
+    {
+      "text": "is pg_advisory_lock blocking?",
+      "item": null
+    },
+    {
+      "text": "ok cool",
+      "item": null
+    },
+    {
+      "text": "what's the third question about?",
+      "item": null
+    },
+    {
+      "text": "I liked the docs page",
+      "item": null
+    },
+    {
+      "text": "how long will the course take?",
+      "item": null
+    }
+  ]
+}
