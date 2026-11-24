@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from wiser.channels.fake import SimulatedProcessDeath
 from wiser.models import SearchHit, TaskSlot
 from wiser.repository import topic_reading
 from wiser.telemetry.base import FORBIDDEN_PROPERTIES, Event
@@ -24,6 +25,8 @@ from support.planning import drive, inject, last_outbox_id, outbox_bodies
 from support.sessions import (
     TOPIC_EXTRACT,
     approve_course,
+    fire_timers,
+    pending_timers,
     reach_checkin,
     script_lesson,
     script_questions,
@@ -308,3 +311,102 @@ class TestCase11Degradation:
         await say(worker, db, clock, settings, "is https://b.example.com/more any good?")
         assert "Verify reading 2" in (await outbox_bodies(db))[-1]
         assert model_client.calls_for(str(TaskSlot.VERIFY_INTENT)) == []
+
+
+# ------------------------------- ADR 0020 decision 1, research retries
+
+
+class TestResearchRetry:
+    """A search outage while finding alternatives is waited out on the
+    ``verifier`` timer (parameter 20), not failed."""
+
+    async def skip_during_outage(
+        self, worker, db, clock, settings, model_client, search_adapter, *, forever=False
+    ):
+        await approve_course(worker, db, clock, settings, model_client, search_adapter)
+        search_adapter.set_default_results(ALTERNATIVES)
+        search_adapter.fail_forever = forever
+        search_adapter.fail_next = 0 if forever else 1
+        model_client.script(str(TaskSlot.VERIFY_GRADE), verdict("skip"))
+        await say(worker, db, clock, settings, "/verify 2")
+
+    async def fire_retry(self, worker, db, clock, settings) -> None:
+        timer = (await pending_timers(db, kind="verifier", purpose="alternatives_retry"))[0]
+        clock.set(timer["due_at"])
+        await fire_timers(db, clock)
+        await drive(worker, db, clock, settings=settings)
+
+    async def test_a_search_outage_is_retried_and_then_offers(
+        self, db, settings, clock, telemetry, worker, model_client, search_adapter
+    ):
+        await self.skip_during_outage(worker, db, clock, settings, model_client, search_adapter)
+        # The verdict and its skip effect stand while the search is retried.
+        assert (await items(db))[1]["not_recommended"] is True
+        assert "I could not search for alternatives just now" in (await outbox_bodies(db))[-1]
+        assert await db.fetchval("select pending_request from courses") is None
+        timers = await pending_timers(db, kind="verifier", purpose="alternatives_retry")
+        assert len(timers) == 1
+        assert timers[0]["payload"]["attempt"] == 1
+        scheduled = [p for n, p in telemetry.events if n == str(Event.RESEARCH_RETRY_SCHEDULED)]
+        assert scheduled[-1]["delay_s"] == settings.research_retry_schedule[0]
+        assert scheduled[-1]["owner"] == "verifier"
+        assert telemetry.count(Event.ALTERNATIVES_OFFERED) == 0
+
+        grades = len(model_client.calls_for(str(TaskSlot.VERIFY_GRADE)))
+        await self.fire_retry(worker, db, clock, settings)
+        offer = (await outbox_bodies(db))[-1]
+        assert "Alternatives for" in offer and "Reply 1, 2, both, or none" in offer
+        assert (await db.fetchval("select pending_request from courses"))["kind"] == (
+            "alternatives_pick"
+        )
+        # The retry looks for alternatives only: no second grading call.
+        assert len(model_client.calls_for(str(TaskSlot.VERIFY_GRADE))) == grades
+        assert await pending_timers(db, kind="verifier") == []
+
+    async def test_the_retries_stop_when_the_schedule_is_used_up(
+        self, db, settings, clock, telemetry, worker, model_client, search_adapter
+    ):
+        await self.skip_during_outage(
+            worker, db, clock, settings, model_client, search_adapter, forever=True
+        )
+        for _ in settings.research_retry_schedule:
+            await self.fire_retry(worker, db, clock, settings)
+        bodies = await outbox_bodies(db)
+        assert sum("I could not search for alternatives just now" in b for b in bodies) == 1
+        assert "I still could not search for alternatives" in bodies[-1]
+        assert await pending_timers(db, kind="verifier") == []
+        assert telemetry.count(Event.RESEARCH_RETRY_SCHEDULED) == len(
+            settings.research_retry_schedule
+        )
+        resolved = [p for n, p in telemetry.events if n == str(Event.ALTERNATIVES_RESOLVED)]
+        assert resolved[-1]["outcome"] == "none"
+
+    async def test_a_retry_on_a_paused_course_is_dropped(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        await self.skip_during_outage(worker, db, clock, settings, model_client, search_adapter)
+        await db.execute("update courses set status = 'paused', paused_reason = 'learner'")
+        searches, mark = search_adapter.search_calls, await last_outbox_id(db)
+        await self.fire_retry(worker, db, clock, settings)
+        assert search_adapter.search_calls == searches
+        assert await outbox_bodies(db, after=mark) == []
+
+    async def test_a_retry_lost_to_a_crash_offers_exactly_once(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        await self.skip_during_outage(worker, db, clock, settings, model_client, search_adapter)
+        timer = (await pending_timers(db, kind="verifier", purpose="alternatives_retry"))[0]
+        clock.set(timer["due_at"])
+        await fire_timers(db, clock)
+        # The process dies inside the retry run, before it commits.
+        search_adapter.fail_with, search_adapter.fail_next = SimulatedProcessDeath, 1
+        clock.advance(seconds=settings.debounce_seconds + 1)
+        with pytest.raises(SimulatedProcessDeath):
+            await worker.run_once()
+        clock.advance(seconds=settings.claim_lease_seconds + 1)
+        await drive(worker, db, clock, settings=settings)
+        bodies = await outbox_bodies(db)
+        assert sum("Alternatives for" in b for b in bodies) == 1
+        assert (await db.fetchval("select pending_request from courses"))["kind"] == (
+            "alternatives_pick"
+        )

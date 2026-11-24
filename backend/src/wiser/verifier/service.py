@@ -15,6 +15,11 @@ it. The open session is never altered.
 **Only confirmed alternatives join** (M8, MV-AC-7, MV-AC-8). They come
 through the researcher's own checks, capped by parameter 48, and are offered
 under a pending request that only "1", "2", "both" or "none" answers.
+
+**A search outage is waited out** (ADR 0020 decision 1). A search failure
+while finding alternatives sets a ``verifier`` timer on the research retry
+schedule (parameter 20) instead of failing the run. The skip verdict is
+already committed, so a retry only looks for alternatives again.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from wiser.backoff import backoff_delay
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
@@ -34,12 +40,14 @@ from wiser.logging import get_logger
 from wiser.models import (
     ContinuationOwner,
     CourseRecord,
+    CourseStatus,
     DomainOp,
     DomainWrite,
     EventRecord,
     ResearchUsage,
     RunOutcome,
     TaskSlot,
+    TimerRequest,
 )
 from wiser.owner_support import OwnerBase, OwnerContext, instant
 from wiser.planner.files import CourseFiles
@@ -49,12 +57,15 @@ from wiser.repository import (
     course_read_list,
     course_topics,
 )
+from wiser.research.base import SearchError
 from wiser.session import entries
 from wiser.session.state import is_confirmation
 from wiser.telemetry.base import Event, Telemetry
 
 log = get_logger(__name__)
 
+VERIFIER_TIMER_KIND = "verifier"
+ALTERNATIVES_RETRY = "alternatives_retry"
 VERIFY_CONFIRM = "verify_confirm"
 ALTERNATIVES_PICK = "alternatives_pick"
 _VERIFY = re.compile(r"^/verify(?:@\w+)?\s*(\d+)?\s*(again)?\s*$", re.IGNORECASE)
@@ -146,6 +157,7 @@ class Verifier(OwnerBase):
             await self._continuation(ctx, event.payload, now=now)
             return True
         if source == "timer":
+            await self._timer(ctx, event.payload.get("payload") or {}, now=now)
             return True
         text = (event.text or "").strip()
         inbound_at = event.created_at or now
@@ -186,6 +198,35 @@ class Verifier(OwnerBase):
             await self._intent(ctx, payload, now=now)
         elif payload.get("purpose") == "grade":
             await self._grade(ctx, payload, now=now)
+
+    async def _timer(self, ctx: OwnerContext, payload: dict, *, now: datetime) -> None:
+        """ADR 0020 decision 1. A research retry looks for alternatives again,
+        unless the course, the item or the learner has moved on."""
+        course = ctx.course
+        assert course is not None  # noqa: S101  loaded by the caller
+        if payload.get("purpose") != ALTERNATIVES_RETRY or payload.get("course_id") != course.id:
+            return
+        items = await self._items(ctx)
+        item = next((i for i in items if i["id"] == payload.get("item_id")), None)
+        reason = None
+        if course.status is not CourseStatus.ACTIVE:
+            reason = "course_not_active"
+        elif item is None or item["verdict"] != "skip":
+            reason = "item_changed"
+        elif course.pending_request:
+            # One pending request per course, and the learner's newer one stands.
+            reason = "request_pending"
+        if reason is not None:
+            log.info("alternatives retry dropped", extra={"reason": reason})
+            return
+        await self._offer(
+            ctx,
+            item,
+            int(payload.get("item_index") or 0),
+            inbound_at=None,
+            now=now,
+            attempt=int(payload.get("attempt") or 0),
+        )
 
     # ------------------------------------------------------------ requests
 
@@ -475,9 +516,12 @@ class Verifier(OwnerBase):
 
     # --------------------------------------------------------- alternatives
 
-    async def _offer(self, ctx: OwnerContext, item, index: int, *, inbound_at, now) -> None:
+    async def _offer(
+        self, ctx: OwnerContext, item, index: int, *, inbound_at, now, attempt: int = 0
+    ) -> None:
         """M8. Up to parameter 45 alternatives, through the researcher's
-        checks, held to parameter 48's search and fetch caps."""
+        checks, held to parameter 48's search and fetch caps. ``attempt``
+        counts the research retries already made (ADR 0020 decision 1)."""
         course = ctx.course
         assert course is not None  # noqa: S101  loaded by the caller
         titles = await self._titles(course.id)
@@ -495,6 +539,7 @@ class Verifier(OwnerBase):
         )
         start = (usage.searches, usage.retrievals)
         candidates = []
+        exhausted = False
         if await self.affordable(ctx):
             try:
                 found = await self._researcher.research_topic(
@@ -514,6 +559,17 @@ class Verifier(OwnerBase):
                     correlation_id=ctx.correlation_id,
                 )
                 candidates = found.accepted[: settings.verifier_alternatives]
+            except SearchError as exc:
+                if self._retry(ctx, item, index, attempt=attempt, exc=exc, now=now):
+                    if attempt == 0:
+                        self.say(
+                            ctx,
+                            "I could not search for alternatives just now. I will try again "
+                            "shortly and tell you what I find.",
+                            inbound_at=inbound_at,
+                        )
+                    return
+                exhausted = True
             except (ModelError, TimeoutError, SpendCeilingError) as exc:
                 log.warning("alternative search failed", extra={"error_class": type(exc).__name__})
         self._telemetry.emit(
@@ -539,10 +595,14 @@ class Verifier(OwnerBase):
                     "outcome": "none",
                 },
             )
+            found = (
+                f"I still could not search for alternatives for {topic}."
+                if exhausted
+                else f"I found no alternative for {topic} that passed my checks."
+            )
             self.say(
                 ctx,
-                f"I found no alternative for {topic} that passed my checks. Later sessions on "
-                "it will teach from the lesson itself.",
+                f"{found} Later sessions on it will teach from the lesson itself.",
                 inbound_at=inbound_at,
             )
             return
@@ -563,6 +623,47 @@ class Verifier(OwnerBase):
         choices = "1, 2, both, or none" if len(candidates) > 1 else "1 or none"
         lines += ["", f"Reply {choices} within {settings.verifier_confirm_minutes} minutes."]
         self.say(ctx, "\n".join(lines), inbound_at=inbound_at)
+
+    def _retry(
+        self, ctx: OwnerContext, item, index: int, *, attempt: int, exc: Exception, now
+    ) -> bool:
+        """Set the next research retry timer. False once parameter 20's
+        schedule is used up, so the caller gives up with no alternative."""
+        course = ctx.course
+        assert course is not None  # noqa: S101  loaded by the caller
+        schedule = self._settings.research_retry_schedule
+        error_class = type(exc).__name__
+        log.warning(
+            "alternative search failed",
+            extra={"error_class": error_class, "attempt": attempt + 1},
+        )
+        if attempt >= len(schedule):
+            return False
+        delay = backoff_delay(attempt + 1, schedule, jitter=False)
+        self._telemetry.emit(
+            Event.RESEARCH_RETRY_SCHEDULED,
+            {
+                "course_id": course.id,
+                "attempt": attempt + 1,
+                "delay_s": int(delay),
+                "error_class": error_class,
+                "owner": "verifier",
+            },
+        )
+        ctx.outcome.timers.append(
+            TimerRequest(
+                kind=VERIFIER_TIMER_KIND,
+                due_at=now + timedelta(seconds=delay),
+                payload={
+                    "purpose": ALTERNATIVES_RETRY,
+                    "course_id": course.id,
+                    "item_id": item["id"],
+                    "item_index": index,
+                    "attempt": attempt + 1,
+                },
+            )
+        )
+        return True
 
     async def _pick(self, ctx: OwnerContext, pending: dict, text: str, *, inbound_at, now) -> None:
         """M8 to M10. Confirmed alternatives join the topic, with a new
