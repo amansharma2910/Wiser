@@ -7,7 +7,9 @@ live API.
 
 ## What It Does
 
-Chooses when each check-in is sent. With Google Calendar connected, it takes
+Chooses when each check-in is sent, and from Phase 4 when nudges 2 and 3
+and the weekly message are sent (ADR 0006 parameter 39), through `pick_on`
+with a `not_before` floor. With Google Calendar connected, it takes
 the first free gap in the preferred window (18:00 to 21:00 local) at least as
 long as the course's minutes per day. Without a calendar, or whenever the
 calendar cannot answer, it uses the fixed 19:00 slot, so the course never
@@ -40,6 +42,10 @@ slot is re-checked and moved later that day if it has become busy.
 - **Requests.** `first_checkin` (the next local day from approval),
   `next_checkin` (the next study day), `later_today` (a snooze at least 30
   minutes ahead, or None for the next study day) and `recheck` (S1).
+  `pick_on(course, day, purpose, not_before=None)` picks a slot on a given
+  day; from Phase 4 the nudge and re-plan owners call it with
+  `not_before=now`. The floor applies to calendar picks; the fixed slot is
+  returned as is, and those callers clamp a past slot to now.
 - **Connecting.** `wiser connect-calendar` runs a loopback OAuth flow with
   PKCE on `127.0.0.1` and an ephemeral port, asking for
   `calendar.freebusy` only, and stores the refresh token Fernet-encrypted.

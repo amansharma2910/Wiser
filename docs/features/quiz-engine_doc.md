@@ -14,7 +14,9 @@ the model against a rubric of 2 to 4 points into three bands (correct,
 partial, wrong), scored 1, 0.5 and 0. A topic enters review when its last
 session completes; correct moves it up a box, wrong returns it to the first,
 partial keeps it; intervals are 1, 2, 4 and 8 days, and at most two reviews
-ride on a session, overflow carried oldest first.
+ride on a session, overflow carried oldest first. From Phase 4 an approved
+re-plan raises that cap to 3 for the rest of the course and returns weak
+topics to the first box (docs/features/weekly-replan_doc.md).
 
 ## Status Against the Plan
 

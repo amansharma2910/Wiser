@@ -1,9 +1,9 @@
 # Wiser Documentation
 
-Last updated: 2026-11-21, after the Phase 3 implementation: the session
-engine, quiz engine, memory layer and slot picker, with course-planner v2
-built first. Phase 3 is built but unshipped, and nothing in it has run
-against the real vendors yet.
+Last updated: 2026-11-24, after the Phase 4 implementation on
+`feat/accountability`: nudges, the weekly summary and re-plan, and the
+material verifier. Phases 3 and 4 are built but unshipped, and nothing in
+either has run against the real vendors yet.
 
 Wiser is an always-on learning agent for a single user. One short topic
 becomes a planned course, and the agent keeps the learner on track over
@@ -86,6 +86,18 @@ backend/src/wiser/
   memory/              Phase 3, ADR 0013. base.py (the port), mem0.py, fake.py
   cli_learning.py      Phase 3 operator commands, registered by cli.py
 
+  owner_support.py     Phase 4, ADR 0017. What the three owners share (course
+                       load and save, messages, the spend pre-check), so none
+                       imports another
+  nudge/               Phase 4, ADR 0018. policy.py (pure, a registry by ID),
+                       schedule.py (the one function the session engine
+                       calls), service.py (the owner, and the missed pause)
+  replan/              Phase 4, ADR 0019. rules.py (summary arithmetic and
+                       proposal validation), service.py (the owner)
+  verifier/            Phase 4, ADR 0020. service.py (the owner)
+  dev_seed.py          Phase 4 test aid behind wiser dev-seed-progress. Dev
+                       only; refused in production
+
   verify.py            assisted live verification against the real Bot API
   faults.py            deliberate crash points for manual tests 6, 7, 15
                        and 24
@@ -94,13 +106,14 @@ backend/src/wiser/
 ```
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
                                0002_planned_course.py, 0003_active_days.py,
-                               0004_learning_loop.py
+                               0004_learning_loop.py, 0005_accountability.py
 backend/evals/                 the hand-labelled grading set for grade-eval
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
 
-90 Python modules, 18,712 lines of source and 12,435 lines of tests. The Phase 2 and Phase 3 packages are shared layers, not modules: they sit
+101 Python modules, about 22,200 lines of source and 14,000 lines of tests.
+The Phase 2, 3 and 4 packages are shared layers, not modules: they sit
 below `api`, `scheduler`, `worker` and `sender` in the dependency map and
 never import any of them.
 
@@ -169,7 +182,8 @@ and as automated test case 24.
                         v
       ingest, transport, repository, db, config, clock, logging,
       models, quiet_hours, debounce, ids, outbox_state, state_keys,
-      backoff, planner, research, gateway, session
+      backoff, planner, research, gateway, session,
+      owner_support, nudge, replan, verifier
                         |
                         v
    channels / telemetry / alerts / gateway / research /
@@ -179,7 +193,7 @@ and as automated test case 24.
                      Postgres
 ```
 
-Seven contracts hold:
+Nine contracts hold:
 
 1. **AC-23**: `api`, `scheduler`, `worker` and `sender` are independent.
 2. **Shared layers never import a module.** The arrow points one way only.
@@ -191,12 +205,16 @@ Seven contracts hold:
 5. **M1** (Phase 2): the processing core never imports `research.exa`.
 6. **SP-M11** (Phase 3): the processing core never imports `calendar.google`.
 7. **ML-AC-10** (Phase 3): the processing core never imports `memory.mem0`.
+8. **P4-AC-7** (Phase 4): `nudge`, `replan` and `verifier` are independent of
+   one another.
+9. **P4-AC-7** (Phase 4): no Phase 4 owner, nor `owner_support`, imports
+   `session.service`. They may read `session.state`.
 
-`wiser.session` is in the processing-core source list of every vendor
-contract. The last five are the same rule applied to five vendors, and they are the
+`wiser.session` and the four Phase 4 modules are in the processing-core
+source list of every vendor contract. The last five are the same rule applied to five vendors, and they are the
 reason a Phase 5 WhatsApp channel, a different model provider or the Octen
 search fallback are each an added implementation rather than a change to any
-caller. All seven run in pre-commit, in CI, and as static test cases.
+caller. All nine run in pre-commit, in CI, and as static test cases.
 
 ## Setup and Run Instructions
 
@@ -282,6 +300,7 @@ drain procedure.
 | `wiser next-slots` | The next seven check-in picks with their source. Manual test 16 |
 | `wiser grade-eval` | The labelled grading set through the real grader; exits non-zero below 17 of 20. Manual test 17 |
 | `wiser run-session` | Brings the next check-in forward and drives one session at the terminal |
+| `wiser dev-seed-progress --sessions 7 --band wrong` | Dev only. Marks the next sessions completed on past days and back-dates approval, so a weekly message falls due at once. Refused in production. Manual test 31 |
 
 `wiser delete-webhook --drop-pending` exists but discards queued updates.
 Never use it during a drain.
@@ -463,7 +482,7 @@ record, always.
 ### Schema
 
 Four backbone tables from ADR 0001, one operational table, seven from
-Phase 2 and six from Phase 3.
+Phase 2, six from Phase 3 and two from Phase 4.
 
 | Table | Holds |
 | :---- | :---- |
@@ -483,6 +502,8 @@ Phase 2 and six from Phase 3.
 | `review_state` | Leitner box, due date, last band and last format per topic |
 | `learner_facts` | Misconceptions, explanations that worked and preferences. The record; mem0 holds a searchable copy, with sync and delete state as columns |
 | `calendar_connections` | The single Fernet-encrypted refresh token and whether a reconnect was requested |
+| `nudges` | Phase 4. One row per nudge level per stall, sent or dropped, with its policy ID. The log Phase 6 experiments read |
+| `replan_proposals` | Phase 4. Each proposed re-plan with its trigger and status. One pending per course, by partial unique index |
 
 Two Phase 1 columns were added in migration 0002: `events.available_at`, which
 gives the retry path its backoff, and the widened `events.source` check
@@ -498,6 +519,13 @@ Migration 0004 (Phase 3) adds those six tables, and to `courses` the chat to
 message, a pause reason and timestamp, the run budget scope and ceiling, the
 pending end request, the end time and the days paused for spend. `outbox`
 gains `quiet_hours_exempt` (ADR 0014).
+
+Migration 0005 (Phase 4) adds `nudges` and `replan_proposals`, widens the
+`courses.paused_reason` check to admit `missed`, and adds to `courses` the
+one pending request, the weekly clock, the review cap and the first
+approval's planned count and end date (backfilled from current values, and
+never changed after). `learning_sessions` gains `last_progress_at`, and
+`read_list_items` gains the verdict columns and `not_recommended`.
 
 ### Deliberate crash points
 
@@ -574,7 +602,8 @@ move `send_after` back by hand for the existing rows.
 Both are ports with null implementations, so the system runs end to end with
 neither configured.
 
-- **Telemetry** emits the eighteen event taxonomy to PostHog Cloud US. The
+- **Telemetry** emits the event taxonomy (91 events as of Phase 4) to
+  PostHog Cloud US. The
   tracking plan names the implementation call site for every event, so drift
   between the two is visible.
   Emission is queued and never awaited, so a PostHog outage cannot delay a
@@ -619,7 +648,8 @@ every event one owner: a continuation by its `owner` field, a timer by its
 kind, and text to the planner while a planner session is open, else to the
 session engine while a course is live, else to the planner (which may start a
 course) and then Phase 1. Approval hands off by enqueueing a session-owned
-continuation in the same commit as the course.
+continuation in the same commit as the course. Phase 4 extends this router
+with three owners and the live-course gates described below.
 
 The session engine follows the planner's step machine: a Postgres record per
 session, one bounded step per run, every durable change a domain write. Each
@@ -629,6 +659,32 @@ domain writes before a run's own timers, so a run that cancels a course's
 timers and sets a replacement keeps it. The feature docs carry the detail:
 docs/features/session-engine_doc.md, quiz-engine_doc.md, memory-layer_doc.md
 and slot-picker_doc.md.
+
+### Phase 4: accountability
+
+Built 2026-11-24 against ADRs 0017 to 0020 and ADR 0006 Part 5. Three owners
+join the router, each with a timer kind and continuations of its own:
+`nudge`, `replan` and `verifier`. The router now names every timer kind it
+accepts; any other is a routing error rather than Phase 1's. Text during a
+live course passes fixed gates in order: a verifier pending request, an
+end-course confirmation, the command table (`/verify` and `/approve` go to
+their owners), state-first session routing, the re-plan approval gate, the
+verify intent gate, and only then the session engine. The gates are
+deterministic; the two classifiers they lead to run in their owners' steps
+and hand back what they do not claim. Before each event the router gives
+every owner the session engine's in-memory course and session, so an event
+later in a batch sees what an earlier one changed.
+
+Every Phase 4 model and search call runs on the course's run budget, checks
+the ceiling first, and degrades rather than pausing the course. The feature
+docs carry the detail: docs/features/nudge-policy_doc.md,
+weekly-replan_doc.md and material-verifier_doc.md.
+
+**Not yet built from the Phase 4 plans:** the Should items for `/status`
+(the next nudge, a pending proposal) and the S2 operator commands, the
+labelled `source_set.json`, `approval_set.json` and `verify_intent_set.json`,
+and eval commands for `verify_grade` and `approval_intent`, which manual test
+35's release gates need.
 
 ### What Phase 3 inherited
 

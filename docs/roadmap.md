@@ -146,6 +146,33 @@ to 0015 and ADR 0006 Part 4.
 | Schema | Migration 0004: six tables, columns on `courses` and `outbox` |
 | Remaining before ship | Manual tests 16 to 27, the confirmed grading labels, a Google OAuth client and live API checks for Google and mem0. Nothing is blocked on code |
 
+### Implementation state of Phase 4
+
+The three checkboxes stay unticked until release-mode flips the plans to
+`shipped`. All three plans stay `approved`. Built 2026-11-24 on
+`feat/accountability` (commits 6358a24 to c8eb0b5), against ADRs 0017 to
+0020 and ADR 0006 Part 5. Not pushed.
+
+| Item | State |
+| :---- | :---- |
+| nudge-policy, M1 to M14 | All implemented. S1, S2 and C1 not built |
+| weekly-replan v2, M1 to M16 | All implemented. S1, S2 and C1 not built. `wiser dev-seed-progress` is built as the QA test aid |
+| material-verifier, M1 to M14 | Implemented. M15 (the labelled source set) not written. S1 (`/verify <n> again`) built; S2 and C1 not built |
+| Acceptance criteria NP, WR, MV, P4 (62) | 45 automated. Not automated: NP-AC-11, WR-AC-15 and MV-AC-12 (crash exactly-once, resting on the run transaction), WR-AC-6's replacement path, WR-AC-12's completion at the re-planned count, WR-AC-13's merge window, WR-AC-18, MV-AC-10 (mixed verdict), P4-AC-2 as one table, P4-AC-6 as a test (run by hand), and the two gates (WR-AC-10, MV-AC-13), which need labelled sets and eval commands that do not exist yet. Advisory: NP-AC-16, WR-AC-20, WR-AC-21, MV-AC-14, MV-AC-16 |
+| Automated tests | 958 passing, up from 878: 34 Phase 4 unit cases, 44 integration cases, 2 static cases. The Phase 3 session and learning-edge suites now run with every owner wired, as production builds the handler, and pass unchanged |
+| Import contracts | Nine kept, two new for P4-AC-7 |
+| Schema | Migration 0005: two tables, columns on `courses`, `learning_sessions` and `read_list_items`; applies and reverses cleanly |
+| Remaining before ship | Manual tests 29 to 36, the three labelled sets and two eval commands for the release gates, then release-mode |
+
+**Decision during the build, 2026-11-24:** a re-plan's end date is fitted
+from today (where the remaining sessions finish if they run from now),
+capped at 3 days past the first approval in total, over deriving it from the
+original start date, which could not absorb a slip. Recorded in the ADR 0019
+amendment and weekly-replan v2 M4. **Review fixes in the same build:** an
+end-course "yes" can no longer reach the approval classifier, owners read the
+run's in-memory state so a same-batch "ready" stops a due nudge, and
+reinforcement only reaches topics whose last session has closed.
+
 ## Business Objective Coverage
 
 | Objective | Status | Evidence |
@@ -204,8 +231,8 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 4 (item 15) is fully planned and its three plans are approved;
-implementation is next. Course-planner v2 (item 12) and the defect in item 11 are
+Phase 4 (item 15) is built on `feat/accountability`; its manual tests,
+release gates and release are next. Course-planner v2 (item 12) and the defect in item 11 are
 done, and Phase 3 (item 14) is built and merged to `main`. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
 Phase 2 and is blocked on two keys; the user chose on 2026-11-21 to build
@@ -356,7 +383,19 @@ unscheduled.
     created. **Sequencing, confirmed:** course-planner v2 (item 12) first,
     then Phase 2's real-vendor tests (item 8) against v2, then Phase 3
     implementation.
-15. **Phase 4 (M4, accountability): plans approved 2026-11-24; implementation is next.**
+15. **Phase 4 (M4, accountability): built 2026-11-24; manual tests 29 to 36 and release are next.**
+    **Built** on `feat/accountability` in commits 6358a24, 5bbf700, e21a99f,
+    1d7d9c0 and c8eb0b5 (see Implementation state of Phase 4). Not pushed.
+    **What is open, in order:**
+    - Write and confirm the labelled sets `source_set.json`,
+      `approval_set.json` and `verify_intent_set.json`, and build eval
+      commands for `verify_grade` and `approval_intent`, so manual test 35's
+      release gates can run (8 of 10 verdicts; zero false approvals).
+    - Manual tests 29 to 36 with the real gateway and search, which also
+      need the Phase 1 to 3 prerequisites in items 1 to 8 and 14.
+    - Decide whether the unbuilt Should items (`/status` additions, the S2
+      operator commands) are needed before release.
+    - Release-mode for the three plans.
     Phase 3 was merged into `main` by fast-forward on 2026-11-23, and Phase 4
     is planned on branch `feat/accountability`. Three plans, all `draft`:
     docs/plans/implementation_plan_nudge-policy_1.md,
@@ -428,11 +467,6 @@ unscheduled.
     re-plans, six for the verifier, all content-free.
     **Approved by the user on 2026-11-24** after a check that no decision
     was pending: all three plans have no open questions.
-    **Next:** implementation on `feat/accountability` in PRD order, starting
-    with migration 0005 and the ADR 0017 router changes that all three
-    share. Before the release gates can run, someone must write and confirm
-    three labelled sets: `source_set.json`, `approval_set.json` and
-    `verify_intent_set.json`.
     **Carried risk:** Phases 1 to 3 have not yet run against real vendors
     (items 1 to 8 and 14), so Phase 4 is a fourth layer verified only
     against fakes.
@@ -458,7 +492,7 @@ unscheduled.
 | 0016 | Course-planner v2: a keyword prefilter sends short intake replies that mention days to the extraction slot; the minutes call reports active days and weekly totals, divided in code; `estimated_days` read as study days, with calendar length derived. | accepted | course-planner |
 | 0017 | Phase 4 owners on the event router: `nudge`, `replan` and `verifier` packages and timer kinds; unknown timer kinds become routing errors; one pending request per course; gated model classifiers for plain-word re-plan approval and verify requests, handing back to the session engine; every Phase 4 call on the run budget, checking the ceiling first and degrading rather than pausing. | accepted | nudge-policy |
 | 0018 | Nudges on a no-progress trigger with a new `last_progress_at`, a pure policy registry selected by configuration, fire-time guards, drop rules applied before queueing, a `nudges` log, the `missed` pause reason, and a `/resume` branch that re-sends the pending step. The `missed` flag is unchanged. | accepted | nudge-policy |
-| 0019 | The re-plan owner: weekly clock on active days, a deterministic summary, a validated structured proposal, reinforcement through Leitner resets and a review cap of 3, new write ops for topic spans and course plan fields, a 3-day total end-date cap from the first approval, and completion re-based on the latest approved plan with first-approval values kept. | accepted | weekly-replan |
+| 0019 | The re-plan owner: weekly clock on active days, a deterministic summary, a validated structured proposal, reinforcement through Leitner resets and a review cap of 3, new write ops for topic spans and course plan fields, a 3-day total end-date cap from the first approval, and completion re-based on the latest approved plan with first-approval values kept. Amended 2026-11-24: the end date is fitted from today, within the same 3-day total cap. | accepted, amended | weekly-replan |
 | 0020 | The material verifier: stored-extract grading into one verdict, a `not_recommended` flag separate from the ingest decision, alternatives through a researcher shared with the planner under per-request caps, and confirmed items inserted with course and topic ids. | accepted | material-verifier |
 | 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
 
