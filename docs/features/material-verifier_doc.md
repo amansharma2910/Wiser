@@ -21,10 +21,10 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
 
 | Group | Count | Implemented |
 | :---- | :---- | :---- |
-| Must (M1 to M15) | 15 | 14. M15, the labelled `source_set.json`, is not written yet |
-| Should (S1, S2) | 2 | 1: `/verify <n> again` regrades. There is no CLI that verifies without sending |
+| Must (M1 to M15) | 15 | 15. M15's `backend/evals/source_set.json` is drafted (10 sources) but not yet confirmed by a person |
+| Should (S1, S2) | 2 | 2: `/verify <n> again` regrades; `wiser verify-source --item N` grades one reading with nothing stored or sent |
 | Could (C1) | 1 | 0 |
-| Acceptance criteria MV-AC-1 to 16 | 16 | 11 automated. Not automated: MV-AC-10 (a mixed verdict), MV-AC-12 (crash exactly-once), MV-AC-13 (the 8 of 10 gate: no labelled set and no eval command yet, so manual test 35 cannot run), MV-AC-14 (advisory), and MV-AC-16 (regrade, advisory) |
+| Acceptance criteria MV-AC-1 to 16 | 16 | 14 automated since the second pass, including a mixed verdict, crash exactly-once and regrade. MV-AC-13's gate is `wiser verify-eval` and MV-AC-14's report is `wiser verify-intent-eval`, both tested against the fake gateway; their real runs need the drafted sets confirmed by a person (manual test 35) |
 
 ## Implementation Detail
 
@@ -55,6 +55,16 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
   and a course file entry.
 - **Spend.** Every call checks the run ceiling first; at it, verification
   answers "unavailable now" and the course is never paused.
+
+## Operator Commands
+
+- `wiser verify-source --item N`: grade one reading against the real
+  gateway, with nothing stored or sent.
+- `wiser verify-eval [--draft]`: the MV-AC-13 gate over
+  `backend/evals/source_set.json`, at least 8 of 10. Exits 3 on an
+  unconfirmed set without `--draft`.
+- `wiser verify-intent-eval [--draft]`: MV-AC-14, advisory, over
+  `backend/evals/verify_intent_set.json`, listing false positives and misses.
 
 ## Key Files and Entry Points
 

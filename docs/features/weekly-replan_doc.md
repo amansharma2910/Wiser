@@ -23,9 +23,9 @@ only.
 | Group | Count | Implemented |
 | :---- | :---- | :---- |
 | Must (M1 to M16) | 16 | 16 |
-| Should (S1, S2) | 2 | 0. `/status` does not show the proposal or the shift left; there is no CLI that generates a re-plan without sending it |
+| Should (S1, S2) | 2 | 2: `/status` names a pending plan change, the next weekly summary and how far the end date can still move; `wiser replan-preview` generates and validates a re-plan for the live course with nothing stored or sent (second pass, 2026-11-24) |
 | Could (C1) | 1 | 0 |
-| Acceptance criteria WR-AC-1 to 21 | 21 | 14 automated. Not automated: WR-AC-6's replacement path (lapse on pause and ending is), WR-AC-10's gate (no labelled `approval_set.json` and no eval command yet, so manual test 35 cannot run), WR-AC-12's completion at the re-planned count (first values are asserted; completion itself is not), WR-AC-13's merge window, WR-AC-15 (crash exactly-once), WR-AC-18 (taxonomy for re-plan events), and WR-AC-20 and 21, which are advisory |
+| Acceptance criteria WR-AC-1 to 21 | 21 | 19 automated since the second pass, including the replacement path, completion at the re-planned count, the merge window, crash exactly-once and the re-plan taxonomy. WR-AC-10's gate is `wiser approval-eval`, tested against the fake gateway; the gate itself needs the drafted `approval_set.json` confirmed by a person and a run against the real model (manual test 35). WR-AC-21 is advisory and manual |
 
 ## Implementation Detail
 
@@ -59,6 +59,15 @@ only.
   (ADR 0019 amendment, decided 2026-11-24).
 - **Completion** uses the re-planned `estimated_days`; `first_estimated_days`
   and `first_end_date` never change, and `course_completed` carries both.
+
+## Operator Commands
+
+- `wiser replan-preview`: the summary and a re-plan for the live course from
+  the real gateway, validated, with the errors listed. Nothing is stored or
+  sent. For tuning the prompt.
+- `wiser approval-eval [--draft]`: the WR-AC-10 gate over
+  `backend/evals/approval_set.json`. Exits 1 on any false approval, 3 on an
+  unconfirmed set without `--draft`.
 
 ## Key Files and Entry Points
 
@@ -95,11 +104,11 @@ only.
 
 ## Known Limits
 
-- A pending proposal stays pending until it is approved, declined, replaced
-  by the next weekly message, or lapses on a pause or ending. While it is
-  pending, plain replies outside a check-in or a quiz question go to the
-  approval classifier first, so plain-language verify requests are not
-  recognised until it is resolved; `/verify` still works.
+- Closed on 2026-11-24: while a proposal is pending, a message the approval
+  classifier finds nothing in now goes on to the verify step when it passes
+  the verify gate, so plain-language verify requests work again. Plain
+  replies outside a check-in or quiz question still cost one approval
+  classification while a proposal is pending.
 
 ## Pointers
 

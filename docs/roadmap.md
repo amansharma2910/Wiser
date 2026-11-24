@@ -155,14 +155,20 @@ The three checkboxes stay unticked until release-mode flips the plans to
 
 | Item | State |
 | :---- | :---- |
-| nudge-policy, M1 to M14 | All implemented. S1, S2 and C1 not built |
-| weekly-replan v2, M1 to M16 | All implemented. S1, S2 and C1 not built. `wiser dev-seed-progress` is built as the QA test aid |
-| material-verifier, M1 to M14 | Implemented. M15 (the labelled source set) not written. S1 (`/verify <n> again`) built; S2 and C1 not built |
-| Acceptance criteria NP, WR, MV, P4 (62) | 45 automated. Not automated: NP-AC-11, WR-AC-15 and MV-AC-12 (crash exactly-once, resting on the run transaction), WR-AC-6's replacement path, WR-AC-12's completion at the re-planned count, WR-AC-13's merge window, WR-AC-18, MV-AC-10 (mixed verdict), P4-AC-2 as one table, P4-AC-6 as a test (run by hand), and the two gates (WR-AC-10, MV-AC-13), which need labelled sets and eval commands that do not exist yet. Advisory: NP-AC-16, WR-AC-20, WR-AC-21, MV-AC-14, MV-AC-16 |
-| Automated tests | 958 passing, up from 878: 34 Phase 4 unit cases, 44 integration cases, 2 static cases. The Phase 3 session and learning-edge suites now run with every owner wired, as production builds the handler, and pass unchanged |
+| nudge-policy, M1 to M14 | All implemented. S1 (`/status` lines) and S2 (`wiser nudge-log`) built in the second pass. C1 not built |
+| weekly-replan v2, M1 to M16 | All implemented. S1 (`/status` lines) and S2 (`wiser replan-preview`) built in the second pass. C1 not built. `wiser dev-seed-progress` is the QA test aid |
+| material-verifier, M1 to M15 | All implemented; M15's `source_set.json` is drafted but unconfirmed. S1 (`/verify <n> again`) and S2 (`wiser verify-source`) built. C1 not built |
+| Acceptance criteria NP, WR, MV, P4 (62) | 57 automated after the second pass. Manual only: NP-AC-16 and WR-AC-21 (copy and proposal quality, advisory), and the real runs of the gates WR-AC-10 and MV-AC-13 and of MV-AC-14, whose commands (`approval-eval`, `verify-eval`, `verify-intent-eval`) are built and tested against the fake gateway but need the drafted labelled sets confirmed by a person |
+| Automated tests | 992 passing, up from 878 before Phase 4. The Phase 3 session and learning-edge suites run with every owner wired, as production builds the handler |
 | Import contracts | Nine kept, two new for P4-AC-7 |
 | Schema | Migration 0005: two tables, columns on `courses`, `learning_sessions` and `read_list_items`; applies and reverses cleanly |
-| Remaining before ship | Manual tests 29 to 36, the three labelled sets and two eval commands for the release gates, then release-mode |
+| Remaining before ship | A person confirms the three labelled sets, then manual tests 29 to 36 with the real vendors, including the gates in test 35, then release-mode |
+
+**Second pass, 2026-11-24** (commits f5d50f3 and 39e6cd3): the Should
+items, the eval gates and drafted sets, tests for the criteria the first
+pass left untested, and the two known limits (plain-language verify while a
+proposal is pending; a same-batch missed pause, which the session engine now
+observes).
 
 **Decision during the build, 2026-11-24:** a re-plan's end date is fitted
 from today (where the remaining sessions finish if they run from now),
@@ -387,15 +393,15 @@ unscheduled.
     **Built** on `feat/accountability` in commits 6358a24, 5bbf700, e21a99f,
     1d7d9c0 and c8eb0b5 (see Implementation state of Phase 4). Not pushed.
     **What is open, in order:**
-    - Write and confirm the labelled sets `source_set.json`,
-      `approval_set.json` and `verify_intent_set.json`, and build eval
-      commands for `verify_grade` and `approval_intent`, so manual test 35's
-      release gates can run (8 of 10 verdicts; zero false approvals).
-    - Manual tests 29 to 36 with the real gateway and search, which also
-      need the Phase 1 to 3 prerequisites in items 1 to 8 and 14.
-    - Decide whether the unbuilt Should items (`/status` additions, the S2
-      operator commands) are needed before release.
+    - A person confirms the drafted labelled sets in `backend/evals/`
+      (`source_set.json`, `approval_set.json`, `verify_intent_set.json`) and
+      sets `confirmed` to true; the gate commands refuse an unconfirmed set.
+    - Manual tests 29 to 36 with the real gateway and search, including the
+      gates in test 35 (`wiser verify-eval`, 8 of 10; `wiser approval-eval`,
+      zero false approvals). These also need the Phase 1 to 3 prerequisites
+      in items 1 to 8 and 14.
     - Release-mode for the three plans.
+    The Could items (C1 in each plan) are deliberately not built.
     Phase 3 was merged into `main` by fast-forward on 2026-11-23, and Phase 4
     is planned on branch `feat/accountability`. Three plans, all `draft`:
     docs/plans/implementation_plan_nudge-policy_1.md,

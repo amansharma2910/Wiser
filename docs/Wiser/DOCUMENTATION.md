@@ -97,6 +97,8 @@ backend/src/wiser/
   verifier/            Phase 4, ADR 0020. service.py (the owner)
   dev_seed.py          Phase 4 test aid behind wiser dev-seed-progress. Dev
                        only; refused in production
+  cli_accountability.py  Phase 4 operator commands and eval gates, registered
+                       by cli.py
 
   verify.py            assisted live verification against the real Bot API
   faults.py            deliberate crash points for manual tests 6, 7, 15
@@ -107,7 +109,10 @@ backend/src/wiser/
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
                                0002_planned_course.py, 0003_active_days.py,
                                0004_learning_loop.py, 0005_accountability.py
-backend/evals/                 the hand-labelled grading set for grade-eval
+backend/evals/                 the labelled sets: grading_set.json (grade-eval),
+                               and, drafted 2026-11-24 and unconfirmed,
+                               source_set.json, approval_set.json and
+                               verify_intent_set.json (Phase 4 gates)
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
@@ -300,6 +305,12 @@ drain procedure.
 | `wiser next-slots` | The next seven check-in picks with their source. Manual test 16 |
 | `wiser grade-eval` | The labelled grading set through the real grader; exits non-zero below 17 of 20. Manual test 17 |
 | `wiser run-session` | Brings the next check-in forward and drives one session at the terminal |
+| `wiser nudge-log` | Every nudge for the live course (or `--course N`), sent or dropped, with its policy. Nudge-policy S2 |
+| `wiser replan-preview` | A re-plan for the live course from the real gateway, validated, nothing stored or sent. Weekly-replan S2 |
+| `wiser verify-source --item N` | Grades one reading against the real gateway, nothing stored or sent. Material-verifier S2 |
+| `wiser verify-eval` | The MV-AC-13 gate: the source set through the real grader; exits 1 below 8 of 10. Manual test 35 |
+| `wiser approval-eval` | The WR-AC-10 gate: the reply set through the approval classifier; exits 1 on any false approval. Manual test 35 |
+| `wiser verify-intent-eval` | MV-AC-14, advisory: verify-request recognition accuracy |
 | `wiser dev-seed-progress --sessions 7 --band wrong` | Dev only. Marks the next sessions completed on past days and back-dates approval, so a weekly message falls due at once. Refused in production. Manual test 31 |
 
 `wiser delete-webhook --drop-pending` exists but discards queued updates.
@@ -680,11 +691,15 @@ the ceiling first, and degrades rather than pausing the course. The feature
 docs carry the detail: docs/features/nudge-policy_doc.md,
 weekly-replan_doc.md and material-verifier_doc.md.
 
-**Not yet built from the Phase 4 plans:** the Should items for `/status`
-(the next nudge, a pending proposal) and the S2 operator commands, the
-labelled `source_set.json`, `approval_set.json` and `verify_intent_set.json`,
-and eval commands for `verify_grade` and `approval_intent`, which manual test
-35's release gates need.
+**Completed in a second pass on 2026-11-24:** the `/status` additions and
+the S2 commands, the eval gates and their drafted labelled sets (each gate
+command exits 3 on a set nobody has confirmed, unless `--draft` is passed),
+automated tests for the criteria the first pass left untested, and the two
+known limits: plain-language verify while a re-plan proposal is pending,
+and a same-batch missed pause, which the session engine now observes.
+**Still open:** a person must confirm the three labelled sets before the
+gates mean anything, and nothing in Phase 4 has run against the real
+vendors. The Could items were not built.
 
 ### What Phase 3 inherited
 

@@ -21,10 +21,10 @@ configuration.
 | Group | Count | Implemented |
 | :---- | :---- | :---- |
 | Must (M1 to M14) | 14 | 14 |
-| Should (S1, S2) | 2 | 0. `/status` does not yet show the next nudge, and there is no CLI for the nudge log |
+| Should (S1, S2) | 2 | 2: `/status` names the next reminder and when a missed pause would follow; `wiser nudge-log` prints every nudge, sent or dropped (built 2026-11-24, second pass) |
 | Could (C1) | 1 | 0 |
-| Acceptance criteria NP-AC-1 to 16 | 16 | 13 automated. NP-AC-11 (crash exactly-once) rests on the run transaction and has no crash-point test of its own; NP-AC-16 (copy) is advisory and manual (test 29); NP-AC-10 is automated for the refusal of an unknown ID and the registry, not for a full swapped-policy run |
-| Shared criteria P4-AC-1 to 9 | 9 | 7 automated. P4-AC-2 is covered case by case rather than as one routing table, and P4-AC-6 (migration 0005 up and down) was run by hand, not as a test |
+| Acceptance criteria NP-AC-1 to 16 | 16 | 15 automated, NP-AC-11 (crash exactly-once) included since the second pass. NP-AC-10 is automated for the refusal of an unknown ID and the registry, not for a full swapped-policy run. NP-AC-16 (copy) is advisory and manual (test 29) |
+| Shared criteria P4-AC-1 to 9 | 9 | 9 automated: P4-AC-2 as one parametrised routing table, P4-AC-6 as migration 0005 up, down and up on a scratch database |
 
 ## Implementation Detail
 
@@ -94,15 +94,18 @@ configuration.
 
 ## Known Limits
 
-- If the nudge owner pauses a course and a learner message arrives in the
-  same batch, the session engine handles that message against the course as
-  it was loaded. Owners read the session engine's state, not the reverse.
 - A late check-in can leave no room for nudge 1, so that stall gets two
   nudges.
+- Closed on 2026-11-24: a `missed` pause applied by this owner now holds for
+  a learner message later in the same batch. The router passes the owner's
+  course changes to the session engine (`SessionEngine.observe`), and the
+  owner's change wins at commit.
 
 ## Pointers
 
-Start at `Nudger.handle` and `_guard`, then `EscalatingDaily`. The
+Start at `Nudger.handle` and `_guard`, then `EscalatingDaily`.
+`wiser nudge-log` (in `backend/src/wiser/cli_accountability.py`) prints the
+log for the live course or `--course N`. The
 integration cases in `backend/tests/integration/test_nudge_cases.py` walk the
 three-day cadence on the manual clock; manual tests 29, 30 and 36 do the
 same with the real gateway.

@@ -32,6 +32,13 @@ additive:
   (3), else parameter 28.
 - **`/endcourse`** clears a verifier pending request, so the newest request
   stands.
+- **`/status`** adds the next reminder and when a missed pause would follow,
+  a pending plan change, the next weekly summary and how far the end date can
+  still move (nudge-policy and weekly-replan S1).
+- **`observe(ctx, changes)`**: the router hands this engine the course
+  changes a Phase 4 owner made earlier in the same batch, so a missed pause
+  or a pending request holds for later events, and the owner's change wins
+  at commit.
 
 ## What It Does
 

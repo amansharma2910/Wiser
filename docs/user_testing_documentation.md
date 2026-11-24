@@ -803,9 +803,10 @@ Needs the confirmed labelled sets and the real gateway. Costs well under a dolla
 
 | Step | Action | Expected result |
 | :---- | :---- | :---- |
-| 1 | Confirm the labels in `backend/evals/source_set.json` and `backend/evals/approval_set.json` with a second person where possible | Labels agreed before any grading is seen |
-| 2 | Run the source set through the verifier's eval command | At least 8 of 10 verdicts match the labels. This is the recorded deviation from the PRD's 85 percent |
-| 3 | Run the approval set through the approval classifier's eval command | Zero replies labelled decline or unrelated are classified approve. Recall on approve labels is recorded |
+| 1 | Confirm the labels in `backend/evals/source_set.json` and `backend/evals/approval_set.json` with a second person where possible, then set `"confirmed": true` in each file | Labels agreed before any grading is seen. Never change a label to make a number pass |
+| 2 | Run `docker compose exec app wiser verify-eval` | At least 8 of 10 verdicts match the labels, and the command exits 0. This is the recorded deviation from the PRD's 85 percent. An unconfirmed set makes it exit 3 without grading |
+| 3 | Run `docker compose exec app wiser approval-eval` | Zero replies labelled decline or unrelated are classified approve, and the command exits 0. Recall on approve labels is printed |
+| 4 | Optionally, confirm `backend/evals/verify_intent_set.json` and run `wiser verify-intent-eval` | Accuracy is printed with every false positive and miss. Advisory (MV-AC-14) |
 
 **Fails if:** fewer than 8 of 10 source verdicts match, OR any non-approval reply is classified approve.
 
