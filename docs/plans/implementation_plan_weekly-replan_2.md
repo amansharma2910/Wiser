@@ -95,7 +95,7 @@ final report.
 | M1 | **Weekly clock.** A weekly message is due 7 days after course approval and every 7 days after that, sent at a slot picker slot on its day. Time spent paused, for any reason, moves the due date back by the pause length, so a week always contains 7 active days. A due date reached while paused sends nothing. |
 | M2 | **Summary.** Built deterministically from Postgres, with no model call: sessions completed against planned (this week and overall), the week's average quiz score against the previous week's, weak topics (a topic in the first Leitner box, or with a majority of wrong or partial answers that week; the definition is configuration), and the number of missed sessions. |
 | M3 | **One message.** The summary and the re-plan proposal are sent together. When no re-plan is proposed (M6, M7, M11, a spend degrade, a validation failure), the summary goes alone with a line saying why. |
-| M4 | **Re-plan scope.** A re-plan may only (a) change the study-day spans of the remaining topics, keeping their set and order and leaving topics already taught untouched, (b) return weak topics to the first Leitner box, due at the next session, and raise the review cap per session from parameter 28 to parameter 47 for the rest of the course, and (c) move the end date, by at most parameter 41 (3 days) in total across every re-plan, measured from the first approval's end date. It never adds, drops, replaces or reorders a topic and never runs new research. |
+| M4 | **Re-plan scope.** A re-plan may only (a) change the study-day spans of the remaining topics, keeping their set and order and leaving topics already taught untouched, (b) return weak topics to the first Leitner box, due at the next session, and raise the review cap per session from parameter 28 to parameter 47 for the rest of the course, and (c) move the end date, by at most parameter 41 (3 days) in total across every re-plan, measured from the first approval's end date. Clarified 2026-11-24 (ADR 0019 amendment): the end date is fitted from today, where the remaining sessions finish if they run from today, so a re-plan can absorb a slip within the cap. It never adds, drops, replaces or reorders a topic and never runs new research. |
 | M5 | **Generation.** One model call (task slot `replan`) proposes the re-plan as structured output from results, attendance and the remaining schedule. Every proposal is validated deterministically against M4 before it is shown. A proposal that fails validation is discarded and logged, and the summary goes alone. |
 | M6 | **Minimum runway.** No re-plan is proposed when fewer than parameter 44 (3) study days remain. |
 | M7 | **One pending proposal.** At most one re-plan proposal is pending per course. A new proposal replaces a pending one. A pending proposal also lapses when the course pauses, completes or is abandoned. |
@@ -220,6 +220,8 @@ spend) and ADR 0019 (re-plan), with ADR 0006 Part 5.
   supersede the previously approved syllabus version row. Courses gain
   `review_cap`. Completion still fires at `closed >= estimated_days`, now
   against the re-planned count.
+- **End date.** Fitted from today and capped at 3 days past the first
+  approval in total (ADR 0019 amendment of 2026-11-24).
 - **Metric.** Courses gain `first_estimated_days` and `first_end_date`,
   written at approval and never changed, and `course_completed` carries
   them.

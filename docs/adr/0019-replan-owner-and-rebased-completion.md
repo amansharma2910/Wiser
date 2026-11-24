@@ -133,3 +133,27 @@ decision.
   docs/user_testing_documentation.md.
 - metrics-mode updates the session-engine tracking plan's effective end
   date, `course_completed` properties and pause reasons.
+
+## Amendment, 2026-11-24: the end date is fitted from today
+
+Recorded during the Phase 4 implementation review, decided by the user on
+the same day. Decisions 4 and 7 derived a re-plan's end date from the planned
+session count measured from the course's original start date. That left a
+learner who had fallen behind exactly as far behind after any re-plan:
+adding sessions moved the end date later but added sessions to do, and
+trimming sessions moved it earlier.
+
+**Decision.** An approved re-plan's end date is where its remaining sessions
+finish if they run from today: today plus the calendar length of the
+proposal's planned sessions less those already closed (`rules.fitted_end`).
+The total cap of decision 4 is unchanged: the end date may never be more than
+parameter 41 (3 days) past the first approval's end date. Validation runs
+against today's date when the proposal is made and again when it is applied,
+and the end date applied is the one validated then.
+
+**Consequences.** A re-plan can absorb up to 3 days of slip, or more by
+trimming sessions, and completion is measured against a date the learner can
+reach. The metric moves further than before, within the same cap, which the
+tracking plans already report against the first approval. A proposal approved
+days after it was made can now fail validation and lapse as stale, because
+its fitted end date has moved.
