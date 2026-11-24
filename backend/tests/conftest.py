@@ -354,3 +354,52 @@ def sessions(
         memory=learner_memory,
         alerter=alerter,
     )
+
+
+# ------------------------------------------------------------- Phase 4
+
+
+@pytest.fixture
+def nudger(db, gateway, settings, clock, telemetry, sessions, course_files):
+    from wiser.nudge.service import Nudger
+
+    return Nudger(
+        db=db,
+        gateway=gateway,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        slots=sessions.slots,
+        files=course_files,
+    )
+
+
+@pytest.fixture
+def replanner(db, gateway, settings, clock, telemetry, sessions, course_files):
+    from wiser.replan.service import Replanner
+
+    return Replanner(
+        db=db,
+        gateway=gateway,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        slots=sessions.slots,
+        files=course_files,
+    )
+
+
+@pytest.fixture
+def verifier(db, gateway, settings, clock, telemetry, researcher, search_adapter, course_files):
+    from wiser.verifier.service import Verifier
+
+    return Verifier(
+        db=db,
+        gateway=gateway,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        researcher=researcher,
+        search=search_adapter,
+        files=course_files,
+    )
