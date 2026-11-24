@@ -49,16 +49,23 @@ def keyed_settings(settings):
 
 
 @pytest.fixture
-def worker(db, keyed_settings, clock, telemetry, alerter, planner, sessions) -> Worker:
+def worker(
+    db, keyed_settings, clock, telemetry, alerter, planner, sessions, nudger, replanner, verifier
+) -> Worker:
     sessions._settings = keyed_settings
     sessions._slots._settings = keyed_settings
+    nudger._settings = keyed_settings
+    replanner._settings = keyed_settings
     return Worker(
         db,
         settings=keyed_settings,
         clock=clock,
         telemetry=telemetry,
         alerter=alerter,
-        handler=Handler(planner, sessions).handle,
+        # Production parity: every owner the runtime builds (Phase 4).
+        handler=Handler(
+            planner, sessions, nudges=nudger, replans=replanner, verifier=verifier
+        ).handle,
     )
 
 

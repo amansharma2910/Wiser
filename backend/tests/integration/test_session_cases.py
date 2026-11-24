@@ -48,14 +48,19 @@ def read_file(path) -> str:
 
 
 @pytest.fixture
-def worker(db, settings, clock, telemetry, alerter, planner, sessions) -> Worker:
+def worker(
+    db, settings, clock, telemetry, alerter, planner, sessions, nudger, replanner, verifier
+) -> Worker:
     return Worker(
         db,
         settings=settings,
         clock=clock,
         telemetry=telemetry,
         alerter=alerter,
-        handler=Handler(planner, sessions).handle,
+        # Production parity: every owner the runtime builds (Phase 4).
+        handler=Handler(
+            planner, sessions, nudges=nudger, replans=replanner, verifier=verifier
+        ).handle,
     )
 
 

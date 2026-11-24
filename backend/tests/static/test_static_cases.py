@@ -511,3 +511,55 @@ def test_the_new_fault_points_are_documented_and_off_by_default():
     for point in (FaultPoint.CRASH_MID_STEP, FaultPoint.CRASH_AFTER_MARKDOWN):
         assert point.value in example
         assert not armed("", point)
+
+
+def test_the_env_example_documents_every_phase_four_setting():
+    """ADR 0006 Part 5, the same rule as Phases 2 and 3."""
+    from wiser.config import Settings
+
+    example = (REPO_ROOT / ".env.example").read_text()
+    phase_four = {
+        "nudge_first_delay_hours",
+        "nudge_policy_id",
+        "replan_max_total_shift_days",
+        "replan_reminder_hours",
+        "replan_merge_window_days",
+        "replan_min_runway_days",
+        "replan_review_cap",
+        "replan_interval_days",
+        "verifier_alternatives",
+        "verifier_confirm_minutes",
+        "verifier_max_searches",
+        "verifier_max_fetches",
+    }
+    assert phase_four <= set(Settings.model_fields), "a setting was renamed"
+    missing = [name for name in sorted(phase_four) if f"WISER_{name.upper()}=" not in example]
+    assert not missing, f".env.example does not document: {missing}"
+
+
+def test_the_phase_four_owners_are_fenced():
+    """P4-AC-7 and ADR 0017 decision 1, asserted by the tool and by reading
+    the source: no owner imports another, none imports the session engine's
+    service, and none names a vendor."""
+    lint_imports = Path(sys.executable).parent / "lint-imports"
+    result = subprocess.run(
+        [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert "P4-AC-7: the Phase 4 owners are independent of one another KEPT" in result.stdout
+    assert "P4-AC-7: no Phase 4 owner imports the session engine's service KEPT" in result.stdout
+
+    packages = {"nudge": "wiser.nudge", "replan": "wiser.replan", "verifier": "wiser.verifier"}
+    for name in packages:
+        for path in sorted((ROOT / "src" / "wiser" / name).rglob("*.py")):
+            source = path.read_text()
+            others = [p for n, p in packages.items() if n != name]
+            assert not any(f"from {o}" in source or f"import {o}" in source for o in others), path
+            assert "wiser.session.service" not in source, path
+            for vendor in (
+                "OpenRouterClient",
+                "ExaAdapter",
+                "GoogleCalendarAdapter",
+                "Mem0Adapter",
+                "TelegramAdapter",
+            ):
+                assert vendor not in source, (path, vendor)
