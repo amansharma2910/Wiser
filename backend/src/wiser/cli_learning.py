@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -108,6 +109,26 @@ async def cmd_disconnect_calendar(args: argparse.Namespace, runtime) -> int:
     return 0
 
 
+async def cmd_dev_seed_progress(args: argparse.Namespace, runtime) -> int:
+    """Weekly-replan QA test aid. Refused in production (WR-AC-19)."""
+    from wiser.dev_seed import SeedRefusedError, seed_progress
+
+    try:
+        report = await seed_progress(
+            runtime.db,
+            runtime.settings,
+            now=runtime.clock.now(),
+            sessions=args.sessions,
+            band=args.band,
+            course_id=args.course,
+        )
+    except SeedRefusedError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2))
+    return 0
+
+
 async def cmd_next_slots(args: argparse.Namespace, runtime) -> int:
     """Slot-picker S2. The next seven picks, each with its source."""
     async with runtime.db.acquire() as conn:
@@ -178,7 +199,7 @@ async def cmd_run_session(args: argparse.Namespace, runtime) -> int:
         clock=runtime.clock,
         telemetry=runtime.telemetry,
         alerter=runtime.alerter,
-        handler=Handler(runtime.planner, runtime.sessions).handle,
+        handler=Handler(runtime.planner, runtime.sessions, **runtime.owners()).handle,
     )
     scheduler = Scheduler(
         runtime.db, settings=settings, clock=runtime.clock, telemetry=runtime.telemetry
@@ -272,7 +293,14 @@ def register(sub) -> dict:
     grade.add_argument("--ceiling", type=float, default=1.0, help="USD cap for one run")
     run = sub.add_parser("run-session", help="run the next session at the terminal")
     run.add_argument("--max-cycles", type=int, default=200)
+    seed = sub.add_parser(
+        "dev-seed-progress", help="dev only: mark past sessions completed to reach a weekly message"
+    )
+    seed.add_argument("--course", type=int, default=None, help="defaults to the live course")
+    seed.add_argument("--sessions", type=int, default=7)
+    seed.add_argument("--band", default="wrong", choices=["correct", "partial", "wrong"])
     return {
+        "dev-seed-progress": (cmd_dev_seed_progress, False),
         "connect-calendar": (cmd_connect_calendar, False),
         "disconnect-calendar": (cmd_disconnect_calendar, False),
         "next-slots": (cmd_next_slots, True),

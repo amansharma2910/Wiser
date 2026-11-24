@@ -16,6 +16,7 @@ import contextlib
 import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from wiser.alerts.base import AlertSender
 from wiser.alerts.service import Alerter
@@ -29,6 +30,7 @@ from wiser.factories import (
     build_clock,
     build_database,
     build_memory_adapter,
+    build_phase_four,
     build_planner,
     build_session_engine,
     build_telemetry,
@@ -63,6 +65,14 @@ class Runtime:
     sessions: SessionEngine | None = None
     calendar: CalendarAdapter | None = None
     memory: MemoryAdapter | None = None
+    # Phase 4, ADR 0017. The three owners the router hands events to.
+    nudges: Any = None
+    replans: Any = None
+    verifier: Any = None
+
+    def owners(self) -> dict[str, Any]:
+        """Keyword arguments for ``Handler``: the Phase 4 owners."""
+        return {"nudges": self.nudges, "replans": self.replans, "verifier": self.verifier}
 
     async def aclose(self) -> None:
         if self.calendar is not None:
@@ -132,6 +142,15 @@ async def build_runtime(
             alerter=alerter,
             calendar=runtime.calendar,
             memory=runtime.memory,
+        )
+        runtime.nudges, runtime.replans, runtime.verifier = build_phase_four(
+            settings,
+            db=db,
+            clock=clock,
+            telemetry=telemetry,
+            planner=runtime.planner,
+            sessions=runtime.sessions,
+            search=runtime.search,
         )
     return runtime
 

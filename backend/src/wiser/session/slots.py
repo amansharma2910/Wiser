@@ -211,7 +211,17 @@ class SlotPicker:
         )
         return pick
 
-    async def pick_on(self, course: CourseRecord, day: date, *, purpose: str) -> Pick:
+    async def pick_on(
+        self,
+        course: CourseRecord,
+        day: date,
+        *,
+        purpose: str,
+        not_before: datetime | None = None,
+    ) -> Pick:
+        """A slot on ``day``. ``not_before`` keeps a pick out of the past
+        (ADR 0018 decision 5); the fixed slot is returned as is, and a caller
+        that needs it in the future checks."""
         busy, source, reason, reconnect = await self._busy_on(course, day)
         if source == "calendar":
             fit = free_fit(
@@ -221,6 +231,7 @@ class SlotPicker:
                 window_end=self._settings.checkin_window_end,
                 minutes=course.minutes_per_day,
                 tz=self.tz,
+                not_before=not_before,
             )
             if fit is not None:
                 return self._picked(Pick(fit, "calendar", "none", reconnect), purpose)

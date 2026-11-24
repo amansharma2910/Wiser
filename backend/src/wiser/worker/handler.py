@@ -37,6 +37,15 @@ to the session engine while a course is live, otherwise to the planner, which
 may start a course, and then to Phase 1. No machine claims an event the
 router did not assign it, and an event whose owner is missing is logged as a
 routing error rather than quietly swallowed (SE-AC-10).
+
+**Phase 4 adds three owners** (ADR 0017): ``nudge``, ``replan`` and
+``verifier``, each with a timer kind and continuations of its own. A timer of
+any kind not named below is now a routing error rather than Phase 1's
+(decision 2). Text during a live course passes the gates of decision 3 in a
+fixed order: a pending request, the command table, state-first session
+routing, the re-plan approval gate, the verify intent gate, and only then
+the session engine. The gates are deterministic; the two classifiers they
+lead to run in their owners' steps and hand back what they do not claim.
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from wiser.clock import Clock
 from wiser.logging import get_logger
@@ -52,6 +62,7 @@ from wiser.models import (
     EventKind,
     EventRecord,
     EventSource,
+    LearningStep,
     MessageReason,
     OutboundMessage,
     RunOutcome,
@@ -59,7 +70,7 @@ from wiser.models import (
 )
 from wiser.planner.service import PLANNER_TIMER_KIND, Planner
 from wiser.session.service import SessionEngine
-from wiser.session.state import SESSION_TIMER_KIND
+from wiser.session.state import SESSION_TIMER_KIND, is_question, is_ready
 
 log = get_logger(__name__)
 
@@ -69,6 +80,25 @@ DEFAULT_TIMER_SECONDS = 60
 CHECKIN_TIMER_KIND = "checkin"
 # Timer kinds that exist only to exercise the scheduler produce no message.
 SILENT_TIMER_KINDS = frozenset({"noop", "soak"})
+# ADR 0017 decision 2. Every timer kind the router accepts is named; any other
+# is a routing error, never handed to Phase 1.
+PHASE_ONE_TIMER_KINDS = frozenset({CHECKIN_TIMER_KIND, *SILENT_TIMER_KINDS})
+PHASE_FOUR_OWNERS = ("nudge", "replan", "verifier")
+
+# ADR 0017 decision 3, the verify intent gate's lexical prefilter: reading
+# words or a list number. With ``is_question`` it keeps chatter off the model.
+_VERIFY_HINT = re.compile(
+    r"\b(read(ing|ings)?|link|links|source|sources|article|articles|page|"
+    r"first|second|third|fourth|fifth|number \d+|item \d+|#\d+)\b",
+    re.IGNORECASE,
+)
+_PHASE_FOUR_COMMAND = re.compile(r"^/(verify|approve)(?:@\w+)?\b", re.IGNORECASE)
+
+
+def verify_gate(text: str) -> bool:
+    """Whether a message may be a plain-language verify request."""
+    return is_question(text) or bool(_VERIFY_HINT.search(text))
+
 
 VOICE_NOTE = (
     "Voice message received and saved. Voice answers are not supported yet, "
@@ -79,10 +109,23 @@ UNSUPPORTED_NOTE = "That message type is not supported yet. Please send text."
 
 class Handler:
     def __init__(
-        self, planner: Planner | None = None, sessions: SessionEngine | None = None
+        self,
+        planner: Planner | None = None,
+        sessions: SessionEngine | None = None,
+        *,
+        nudges: Any | None = None,
+        replans: Any | None = None,
+        verifier: Any | None = None,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
+        # ADR 0017 decision 1. Typed loosely on purpose: the worker names the
+        # owners by role and never imports one Phase 4 package from another.
+        self._owners: dict[str, Any] = {
+            name: owner
+            for name, owner in (("nudge", nudges), ("replan", replans), ("verifier", verifier))
+            if owner is not None
+        }
 
     async def handle(
         self,
@@ -106,17 +149,33 @@ class Handler:
             if self._sessions is not None
             else None
         )
+        octx = {
+            name: owner.context(outcome, run_id=run_id, correlation_id=correlation_id)
+            for name, owner in self._owners.items()
+        }
         for event in events:
             # Events are handled in arrival order whichever way they route, so
             # a mixed batch answers the user's message in its place rather
             # than after the planning work. ADR 0007 decision 8 writes for the
             # mixed batch rather than against it.
-            owner = await self._route(event, ctx, sctx)
+            owner = await self._route(event, ctx, sctx, octx)
             if owner == "planner" and await self._planner.handle(event, ctx, now=now):
                 continue
+            if owner in self._owners:
+                if await self._owners[owner].handle(event, octx[owner], now=now):
+                    continue
+                # A Phase 4 owner declined a message: it routes on to the
+                # session engine (ADR 0017 decision 3).
+                owner = "session"
             if owner == "session" and self._sessions is not None and sctx is not None:
                 if await self._sessions.handle(event, sctx, now=now):
                     continue
+            if owner == "absent":
+                log.info(
+                    "an event for a Phase 4 owner that is not configured was dropped",
+                    extra={"event_id": event.id, "event_source": str(event.source)},
+                )
+                continue
             if owner == "unrouted":
                 log.error(
                     "routing error: an event has no machine to own it",
@@ -125,12 +184,16 @@ class Handler:
                 continue
             self._phase_one(event, outcome, now=now)
         await self._planner.finish(ctx, now=now)
+        for name, owner in self._owners.items():
+            await owner.finish(octx[name], now=now)
         if self._sessions is not None and sctx is not None:
             await self._sessions.finish(sctx, now=now)
         return outcome
 
-    async def _route(self, event: EventRecord, ctx, sctx) -> str:
-        """ADR 0011 decision 1. Returns planner, session, phase_one or unrouted."""
+    async def _route(self, event: EventRecord, ctx, sctx, octx) -> str:
+        """ADR 0011 decision 1 and ADR 0017 decisions 2 and 3. Returns an
+        owner's name, phase_one, absent (a Phase 4 owner not configured) or
+        unrouted."""
         assert self._planner is not None  # noqa: S101  the caller checked
         if event.source is EventSource.INTERNAL:
             owner = event.payload.get("owner") or str(ContinuationOwner.PLANNER)
@@ -138,14 +201,16 @@ class Handler:
                 return "planner"
             if owner == str(ContinuationOwner.SESSION) and self._sessions is not None:
                 return "session"
-            return "unrouted"
+            return self._phase_four(owner)
         if event.source is EventSource.TIMER:
             kind = str(event.payload.get("timer_kind"))
             if kind == PLANNER_TIMER_KIND:
                 return "planner"
             if kind == SESSION_TIMER_KIND:
                 return "session" if self._sessions is not None else "unrouted"
-            return "phase_one"
+            if kind in PHASE_ONE_TIMER_KINDS:
+                return "phase_one"
+            return self._phase_four(kind)
         text = (event.text or "").strip()
         if text.lower().startswith(("/timer",)):
             return "phase_one"
@@ -156,8 +221,55 @@ class Handler:
             and sctx is not None
             and await self._sessions.takes(event, sctx)
         ):
-            return "session"
+            return await self._route_live_text(event, text, sctx, octx)
         return "planner" if await self._planner.takes(event, ctx) else "phase_one"
+
+    def _phase_four(self, name: str) -> str:
+        if name in self._owners:
+            return name
+        return "absent" if name in PHASE_FOUR_OWNERS else "unrouted"
+
+    async def _route_live_text(self, event: EventRecord, text: str, sctx, octx) -> str:
+        """ADR 0017 decision 3, in its fixed order."""
+        assert self._sessions is not None  # noqa: S101  the caller checked
+        course, session = await self._sessions.view(sctx)
+        if course is None:
+            return "session"
+        verifier = self._owners.get("verifier")
+        replans = self._owners.get("replan")
+        # 1. A pending request, matched only against its exact grammar.
+        if verifier is not None and course.pending_request:
+            if await verifier.claims_pending(event, octx["verifier"]):
+                return "verifier"
+        # 2. The command table.
+        command = _PHASE_FOUR_COMMAND.match(text)
+        if command is not None:
+            name = "verifier" if command.group(1).lower() == "verify" else "replan"
+            return name if name in self._owners else "session"
+        if text.startswith("/"):
+            return "session"
+        # 3. State-first session routing, unchanged.
+        step = session.step if session is not None else None
+        if step in (LearningStep.QUESTION, LearningStep.GRADING):
+            return "session"
+        if step is LearningStep.CHECKIN and is_ready(text):
+            return "session"
+        # 4. The re-plan approval gate: never at a waiting check-in.
+        if (
+            replans is not None
+            and step is not LearningStep.CHECKIN
+            and await replans.has_pending(octx["replan"])
+        ):
+            return "replan"
+        # 5. The verify intent gate.
+        if (
+            verifier is not None
+            and verify_gate(text)
+            and await verifier.has_read_list(octx["verifier"])
+        ):
+            return "verifier"
+        # 6. Otherwise the session engine, as in Phase 3.
+        return "session"
 
     # ------------------------------------------------- the Phase 1 behaviour
 

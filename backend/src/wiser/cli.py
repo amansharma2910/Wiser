@@ -418,7 +418,7 @@ async def cmd_plan_course(args: argparse.Namespace) -> int:
             clock=runtime.clock,
             telemetry=runtime.telemetry,
             alerter=runtime.alerter,
-            handler=Handler(runtime.planner, runtime.sessions).handle,
+            handler=Handler(runtime.planner, runtime.sessions, **runtime.owners()).handle,
         )
         chat_id = args.chat_id
         update_id = int(datetime.now(UTC).timestamp())

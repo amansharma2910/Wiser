@@ -63,10 +63,12 @@ from wiser.models import (
     TaskSlot,
     TimerRequest,
 )
+from wiser.nudge import schedule as nudges
 from wiser.planner.files import CourseFiles
 from wiser.planner.state import study_day_date
 from wiser.repository import (
     all_facts,
+    course_proposals,
     course_scores,
     course_subtopics,
     course_topics,
@@ -76,9 +78,11 @@ from wiser.repository import (
     live_course,
     next_session_timer,
     open_learning_session,
+    pending_proposal,
     review_states,
     session_answers,
     session_questions,
+    stall_nudges,
     topic_reading,
 )
 from wiser.session import copy as say
@@ -116,6 +120,10 @@ log = get_logger(__name__)
 
 _FORMATS = (QuestionFormat.MULTIPLE_CHOICE, QuestionFormat.EXPLAIN_BACK, QuestionFormat.APPLIED)
 _GENERATING = {LearningStep.LESSON, LearningStep.QUESTIONS, LearningStep.GRADING}
+# Phase 4. The steps at which a session waits on the learner, the only ones a
+# nudge is ever about (ADR 0018), and the re-plan owner's timer kind.
+_WAITING = {LearningStep.CHECKIN, LearningStep.QUESTION}
+REPLAN_TIMER_KIND = "replan"
 
 
 class InvalidOutputError(ModelError):
@@ -171,6 +179,12 @@ class SessionEngine:
     def tz(self):
         return self._settings.tz
 
+    @property
+    def slots(self) -> SlotPicker:
+        """Shared with the nudge and re-plan owners, which pick slots the same
+        way check-ins do (ADR 0006 parameter 39)."""
+        return self._slots
+
     # ------------------------------------------------------------ the seam
 
     def context(self, outcome: RunOutcome, **kwargs: Any) -> SessionContext:
@@ -181,6 +195,12 @@ class SessionEngine:
     async def course_live(self, ctx: SessionContext) -> bool:
         await self._load(ctx)
         return ctx.course is not None
+
+    async def view(self, ctx: SessionContext) -> tuple[CourseRecord | None, LearningSession | None]:
+        """The live course and its open session, for the router's Phase 4
+        gates (ADR 0017 decision 3). Read-only."""
+        await self._load(ctx)
+        return ctx.course, ctx.session
 
     async def takes(self, event: EventRecord, ctx: SessionContext) -> bool:
         """ADR 0011 decision 1, the session engine's half of the router."""
@@ -240,6 +260,7 @@ class SessionEngine:
                         "step_attempts": session.step_attempts,
                         "last_error": session.last_error,
                         "data": session.data,
+                        "last_progress_at": _iso(session.last_progress_at),
                     },
                 )
             )
@@ -289,6 +310,13 @@ class SessionEngine:
         if purpose == "freeform":
             await self._step_freeform(ctx, payload, now=now)
             return
+        if purpose == "inbound":
+            # ADR 0017 decision 4. A message a Phase 4 classifier found
+            # nothing in, handled exactly as it would have been without the
+            # gate, once.
+            inbound_at = _instant(payload.get("inbound_at")) or now
+            await self._handle_text(ctx, str(payload.get("text") or ""), inbound_at, now=now)
+            return
         session = ctx.session
         if (
             session is None
@@ -313,7 +341,7 @@ class SessionEngine:
             elif step is LearningStep.GRADING:
                 await self._step_grading(ctx, now=now)
         except SpendCeilingError as exc:
-            self._pause_for_spend(ctx, exc, now=now)
+            await self._pause_for_spend(ctx, exc, now=now)
         except (ModelError, TimeoutError) as exc:
             self._step_failed(ctx, exc, now=now)
 
@@ -334,6 +362,8 @@ class SessionEngine:
         self._schedule_checkin(ctx, course, index=1, pick=pick)
         self._handle_reconnect(ctx, pick, now=now)
         self._say(ctx, f"Your first check-in: {self._when(pick.at)}.")
+        # ADR 0019 decision 2. The weekly clock belongs to the re-plan owner.
+        self._signal_replan(ctx, purpose="started")
 
     def _schedule_checkin(
         self, ctx: SessionContext, course: CourseRecord, *, index: int, pick: Pick
@@ -378,6 +408,8 @@ class SessionEngine:
             await self._checkin_due(ctx, payload, now=now)
         elif purpose == "reminder":
             await self._reminder_due(ctx, payload, now=now)
+        elif purpose == "resend":
+            await self._resend_due(ctx, payload, now=now)
         elif purpose == "step_retry":
             session = ctx.session
             if (
@@ -462,6 +494,7 @@ class SessionEngine:
             )
         )
         ctx.session = session
+        self._arm_nudges(ctx)
         self._say(
             ctx,
             say.checkin(
@@ -510,10 +543,13 @@ class SessionEngine:
     async def _handle_message(
         self, event: EventRecord, ctx: SessionContext, *, now: datetime
     ) -> None:
+        await self._handle_text(ctx, (event.text or "").strip(), event.created_at or now, now=now)
+
+    async def _handle_text(
+        self, ctx: SessionContext, text: str, inbound_at: datetime, *, now: datetime
+    ) -> None:
         course = ctx.course
         assert course is not None  # noqa: S101  checked by the caller
-        text = (event.text or "").strip()
-        inbound_at = event.created_at or now
         command = parse_command(text)
         if command is not None:
             await self._command(ctx, command[0], command[1], inbound_at=inbound_at, now=now)
@@ -613,6 +649,7 @@ class SessionEngine:
         session.started_at = now
         if session.missed is None:
             session.missed = missed(session.first_delivered_at, now, self.tz)
+        await self._progress(ctx, now=now)
         session.step = LearningStep.LESSON
         session.data["ready_at"] = inbound_at.isoformat()
         self._touch(ctx)
@@ -693,7 +730,9 @@ class SessionEngine:
         today = local_date(now, self.tz)
         async with self._db.acquire() as conn:
             states = await review_states(conn, course.id)
-        due, _ = due_reviews(states, today, cap=self._settings.review_cap_per_session)
+        due, _ = due_reviews(
+            states, today, cap=course.review_cap or self._settings.review_cap_per_session
+        )
         by_topic = {state.topic_position: state for state in states}
         reviews = [
             {
@@ -782,6 +821,7 @@ class SessionEngine:
         question = await self._question(session, position)
         if question is None:
             return
+        await self._progress(ctx, now=now)
         if question.format is QuestionFormat.MULTIPLE_CHOICE:
             band = grade_choice(text, question.options or [], question.answer_key)
             if band is None and session.data.get("reasked") != position:
@@ -1113,7 +1153,7 @@ class SessionEngine:
                 **self._budget(ctx),
             )
         except SpendCeilingError as exc:
-            self._pause_for_spend(ctx, exc, now=now)
+            await self._pause_for_spend(ctx, exc, now=now)
             return
         except (ModelError, TimeoutError):
             self._reply(
@@ -1140,12 +1180,15 @@ class SessionEngine:
         """M7, M8 and M11. Close, record, and schedule the next study day."""
         course, session = ctx.course, ctx.session
         assert course is not None and session is not None  # noqa: S101  checked by the caller
+        if status is LearningStatus.SKIPPED:
+            await self._end_stall(ctx, "progress", now=now)
         session.status = status
         session.step = LearningStep.CLOSED
         session.closed_at = now
         if session.missed is None:
             session.missed = missed(session.first_delivered_at, now, self.tz)
         self._touch(ctx)
+        ctx.outcome.writes.append(nudges.disarm(course.id))
         spans, titles, _ = await self._topics(course.id)
         scores = [Decimal(v) for v in (session.data.get("scores") or {}).values()]
         total_score = sum(scores, Decimal(0))
@@ -1257,6 +1300,11 @@ class SessionEngine:
             if s.closed_at and local_date(s.closed_at, self.tz) <= effective_end
         )
         self._set_course(ctx, status=CourseStatus.COMPLETED.value, ended_at=now)
+        await self._wind_down(ctx, reason="completed")
+        async with self._db.acquire() as conn:
+            replans = sum(
+                1 for p in await course_proposals(conn, course.id) if p["status"] == "approved"
+            )
         self._write_entry(
             ctx,
             key="closing",
@@ -1291,6 +1339,11 @@ class SessionEngine:
                 "skipped": len(skipped),
                 "effective_end_date": effective_end.isoformat(),
                 "approved_end_date": course.estimated_end_date.isoformat(),
+                # ADR 0019 decision 9. The first approval's figures, kept
+                # through every re-plan.
+                "first_end_date": (course.first_end_date or course.estimated_end_date).isoformat(),
+                "first_planned_sessions": course.first_estimated_days or course.estimated_days,
+                "replans_applied": replans,
             },
         )
 
@@ -1326,6 +1379,8 @@ class SessionEngine:
         course, session = ctx.course, ctx.session
         assert course is not None  # noqa: S101  checked by the caller
         session_open = session is not None
+        await self._end_stall(ctx, "ended", now=now)
+        await self._wind_down(ctx, reason="abandoned")
         if session is not None:
             session.status = LearningStatus.ABANDONED
             session.step = LearningStep.CLOSED
@@ -1375,6 +1430,7 @@ class SessionEngine:
                 "skipped": skipped,
                 "last_session_index": max((s.session_index for s in sessions), default=0),
                 "session_open": session_open,
+                "first_planned_sessions": course.first_estimated_days or course.estimated_days,
             },
         )
 
@@ -1407,7 +1463,7 @@ class SessionEngine:
         if command is Command.STATUS:
             await self._status(ctx, inbound_at=inbound_at, now=now)
         elif command is Command.PAUSE:
-            self._pause(ctx, inbound_at=inbound_at, now=now)
+            await self._pause(ctx, inbound_at=inbound_at, now=now)
         elif command is Command.RESUME:
             await self._resume(ctx, inbound_at=inbound_at, now=now)
         elif command is Command.LATER:
@@ -1422,7 +1478,9 @@ class SessionEngine:
                 )
         elif command is Command.END_COURSE:
             completed = await self._closed_count(course.id, status=LearningStatus.COMPLETED)
-            self._set_course(ctx, end_requested_at=now)
+            # ADR 0017 decision 3: one pending request per course. The newest
+            # stands, so an end request clears a verifier's.
+            self._set_course(ctx, end_requested_at=now, pending_request=None)
             self._reply(
                 ctx,
                 say.end_confirm(
@@ -1495,7 +1553,7 @@ class SessionEngine:
             inbound_at,
         )
 
-    def _pause(self, ctx: SessionContext, *, inbound_at: datetime, now: datetime) -> None:
+    async def _pause(self, ctx: SessionContext, *, inbound_at: datetime, now: datetime) -> None:
         """M9 and SE-AC-7. Check-ins stop; an open session stays open."""
         course = ctx.course
         assert course is not None  # noqa: S101  checked by the caller
@@ -1514,6 +1572,8 @@ class SessionEngine:
                 payload={"course_id": course.id, "kind": SESSION_TIMER_KIND},
             )
         )
+        await self._end_stall(ctx, "learner_pause", now=now)
+        await self._wind_down(ctx, reason="paused")
         self._telemetry.emit(
             Event.COURSE_PAUSED_BY_LEARNER,
             {"course_id": course.id, "session_open": ctx.session is not None},
@@ -1548,6 +1608,32 @@ class SessionEngine:
         )
         session = ctx.session
         next_at = None
+        # ADR 0019 decision 2: every resume moves the weekly clock, and a
+        # resume from a missed pause brings a re-plan proposal.
+        self._signal_replan(ctx, purpose="resumed", reason=reason, paused_s=paused_s)
+        if session is not None and session.step in _WAITING and reason == PauseReason.MISSED.value:
+            # ADR 0018 decision 9. The waiting step comes back at the next
+            # slot, and that delivery anchors a fresh cadence.
+            pick = await self._slots.later_today(course, now=now) or await self._slots.next_checkin(
+                course, now=now, purpose="resume"
+            )
+            ctx.outcome.timers.append(
+                TimerRequest(
+                    kind=SESSION_TIMER_KIND,
+                    due_at=pick.at,
+                    payload={
+                        "course_id": course.id,
+                        "purpose": "resend",
+                        "session_index": session.session_index,
+                    },
+                )
+            )
+            next_at = pick.at.astimezone(self.tz)
+        elif session is not None and session.step in _WAITING:
+            # NP-AC-9: a resume starts a fresh cadence from now.
+            session.data["nudge_anchor_at"] = now.isoformat()
+            self._touch(ctx)
+            self._arm_nudges(ctx)
         if session is not None and session.step in _GENERATING:
             session.step_attempts = 0
             self._touch(ctx)
@@ -1698,7 +1784,7 @@ class SessionEngine:
 
     # -------------------------------------------------------- failure paths
 
-    def _pause_for_spend(
+    async def _pause_for_spend(
         self, ctx: SessionContext, exc: SpendCeilingError, *, now: datetime
     ) -> None:
         """ADR 0012. A run budget breach pauses the course for an explicit
@@ -1711,6 +1797,8 @@ class SessionEngine:
             paused_at=now,
             paused_reason=PauseReason.SPEND.value,
         )
+        await self._end_stall(ctx, "spend_pause", now=now)
+        await self._wind_down(ctx, reason="paused")
         self._telemetry.emit(
             Event.COURSE_PAUSED_FOR_BUDGET,
             {
@@ -1771,6 +1859,143 @@ class SessionEngine:
                 },
             )
         )
+
+    # ------------------------------------------------------------ Phase 4
+
+    def _arm_nudges(self, ctx: SessionContext) -> None:
+        """ADR 0018 decision 3, the only nudge code here: cancel the course's
+        nudge timers and set nudge 1 of a fresh stall, in this commit."""
+        session = ctx.session
+        assert session is not None  # noqa: S101  checked by the caller
+        cancel, timer = nudges.arm(session, settings=self._settings)
+        ctx.outcome.writes.append(cancel)
+        ctx.outcome.timers.append(timer)
+
+    async def _progress(self, ctx: SessionContext, *, now: datetime) -> None:
+        """ADR 0018 decision 2. Leaving the first step, an answer or a skip is
+        progress: it ends any stall and starts a fresh cadence."""
+        session = ctx.session
+        assert session is not None  # noqa: S101  checked by the caller
+        await self._end_stall(ctx, "progress", now=now)
+        session.last_progress_at = now
+        self._touch(ctx)
+        self._arm_nudges(ctx)
+
+    async def _end_stall(self, ctx: SessionContext, outcome: str, *, now: datetime) -> None:
+        """``stall_ended`` for a stall that reached a nudge (the nudge-policy
+        tracking plan's north star). A stall with no nudge row is not one."""
+        course, session = ctx.course, ctx.session
+        if course is None or session is None:
+            return
+        anchor = session.anchor_at
+        async with self._db.acquire() as conn:
+            rows = await stall_nudges(
+                conn, course.id, session.session_index, nudges.stall_key(anchor)
+            )
+        if not rows:
+            return
+        sent = [row for row in rows if row["sent_at"] is not None]
+        self._telemetry.emit(
+            Event.STALL_ENDED,
+            {
+                "course_id": course.id,
+                "session_index": session.session_index,
+                "stall_id": nudges.stall_key(anchor),
+                "policy_id": rows[0]["policy_id"],
+                "outcome": outcome,
+                "nudges_sent": len(sent),
+                "last_level": max((row["level"] for row in sent), default=0),
+                "hours_to_outcome": round((now - anchor).total_seconds() / 3600, 1),
+            },
+        )
+
+    async def _wind_down(self, ctx: SessionContext, *, reason: str) -> None:
+        """Pause, completion or ending: no nudge or weekly timer survives, and
+        a pending re-plan proposal lapses (weekly-replan M7)."""
+        course = ctx.course
+        assert course is not None  # noqa: S101  checked by the caller
+        async with self._db.acquire() as conn:
+            pending = await pending_proposal(conn, course.id)
+        self._wind_down_writes(ctx, reason=reason)
+        if pending is not None:
+            self._telemetry.emit(
+                Event.REPLAN_LAPSED,
+                {"course_id": course.id, "proposal_id": pending["id"], "reason": reason},
+            )
+
+    def _wind_down_writes(self, ctx: SessionContext, *, reason: str) -> None:
+        course = ctx.course
+        assert course is not None  # noqa: S101  checked by the caller
+        for kind in (nudges.NUDGE_TIMER_KIND, REPLAN_TIMER_KIND):
+            ctx.outcome.writes.append(
+                DomainWrite(
+                    op=DomainOp.CANCEL_TIMERS, payload={"course_id": course.id, "kind": kind}
+                )
+            )
+        ctx.outcome.writes.append(
+            DomainWrite(
+                op=DomainOp.LAPSE_REPLAN_PROPOSALS,
+                payload={"course_id": course.id, "reason": reason},
+            )
+        )
+
+    def _signal_replan(self, ctx: SessionContext, *, purpose: str, **extra: Any) -> None:
+        course = ctx.course
+        assert course is not None  # noqa: S101  checked by the caller
+        ctx.outcome.writes.append(
+            DomainWrite(
+                op=DomainOp.ENQUEUE_CONTINUATION,
+                payload={
+                    "chat_id": course.chat_id,
+                    "correlation_id": ctx.correlation_id,
+                    "payload": {
+                        "owner": str(ContinuationOwner.REPLAN),
+                        "purpose": purpose,
+                        "course_id": course.id,
+                        **extra,
+                    },
+                },
+            )
+        )
+
+    async def _resend_due(
+        self, ctx: SessionContext, payload: dict[str, Any], *, now: datetime
+    ) -> None:
+        """ADR 0018 decision 9. After a missed pause, the waiting step again:
+        the check-in, or the open question after a one-line recap."""
+        course, session = ctx.course, ctx.session
+        assert course is not None  # noqa: S101  checked by the caller
+        if (
+            session is None
+            or session.session_index != payload.get("session_index")
+            or session.step not in _WAITING
+            or course.status is not CourseStatus.ACTIVE
+        ):
+            return
+        if session.step is LearningStep.CHECKIN:
+            _, titles, _ = await self._topics(course.id)
+            self._say(
+                ctx,
+                say.checkin(
+                    index=session.session_index,
+                    total=course.estimated_days,
+                    topic=titles.get(session.topic_position, ""),
+                    minutes=course.minutes_per_day,
+                ),
+            )
+        else:
+            position = int(session.data.get("current", 1))
+            question = await self._question(session, position)
+            self._say(
+                ctx,
+                f"Welcome back. Session {session.session_index}: question {position} is open.",
+            )
+            if question is not None:
+                total = int(session.data.get("total", position))
+                self._say(ctx, say.question(question, number=position, total=total))
+        session.data["nudge_anchor_at"] = now.isoformat()
+        self._touch(ctx)
+        self._arm_nudges(ctx)
 
     # --------------------------------------------------------------- helpers
 

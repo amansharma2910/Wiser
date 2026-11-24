@@ -41,8 +41,10 @@ from wiser.gateway.service import ModelGateway
 from wiser.logging import get_logger
 from wiser.memory.base import MemoryAdapter
 from wiser.memory.mem0 import Mem0Adapter
+from wiser.nudge.service import Nudger
 from wiser.planner.files import CourseFiles
 from wiser.planner.service import Planner
+from wiser.replan.service import Replanner
 from wiser.research.base import SearchAdapter
 from wiser.research.exa import ExaAdapter
 from wiser.research.fake import FakeSearchAdapter
@@ -52,6 +54,7 @@ from wiser.session.service import SessionEngine
 from wiser.session.slots import SlotPicker
 from wiser.telemetry.base import NullTelemetry, Telemetry
 from wiser.telemetry.posthog import PostHogTelemetry
+from wiser.verifier.service import Verifier
 
 log = get_logger(__name__)
 
@@ -255,3 +258,33 @@ def build_session_engine(
         memory=learner_memory,
         alerter=alerter,
     )
+
+
+# --------------------------------------------------------------- Phase 4
+
+
+def build_phase_four(
+    settings: Settings,
+    *,
+    db: Database,
+    clock: Clock,
+    telemetry: Telemetry,
+    planner: Planner,
+    sessions: SessionEngine,
+    search: SearchAdapter,
+) -> tuple[Nudger, Replanner, Verifier]:
+    """ADR 0017. The three Phase 4 owners, sharing the planner's gateway,
+    researcher and course files and the session engine's slot picker. Building
+    the nudge owner resolves the configured policy, so an unknown policy ID
+    refuses startup here (NP-AC-10)."""
+    shared = {
+        "db": db,
+        "gateway": planner.gateway,
+        "settings": settings,
+        "clock": clock,
+        "telemetry": telemetry,
+    }
+    nudger = Nudger(**shared, slots=sessions.slots, files=planner.files)
+    replanner = Replanner(**shared, slots=sessions.slots, files=planner.files)
+    verifier = Verifier(**shared, researcher=planner.researcher, search=search, files=planner.files)
+    return nudger, replanner, verifier
