@@ -133,3 +133,10 @@ with the Personal user type. If it is not offered when the app is created,
 use the stated fallback, an External app moved to In production. The
 Workspace administrator caveat does not apply. The obligation to record which
 user type was possible still stands.
+
+## Note, 2026-11-25: decisions 1 to 4 superseded by ADR 0023
+
+ADR 0023 moves the calendar connection to Composio. Decisions 1 to 4 (the
+OAuth app, the freebusy-only scope, the CLI loopback flow and the encrypted
+refresh token) are superseded. Decisions 5 to 7 stand unchanged, and this ADR
+remains accepted for them.

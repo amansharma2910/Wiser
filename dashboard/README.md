@@ -2,14 +2,22 @@
 
 Reserved for the Next.js progress and settings view. Not started.
 
-Scope, from the roadmap milestone M5 and PRD section 5.6:
+Scope, from docs/plans/implementation_plan_dashboard_1.md and ADRs 0022 and
+0023:
 
-- Course progress and session history.
-- Settings: quiet hours, check-in slot, nudge cadence.
+- Every PRD section 5.4 view: syllabus and timeline, mastery per topic, score
+  trend, session history, read list with source verdicts, upcoming timers,
+  and the nudge log.
+- Settings: timezone, quiet hours, the check-in window and the fixed slot.
+  Nudge cadence is not a setting in this phase.
+- Google Calendar connect and disconnect, through Composio.
 - Supabase email OTP login, then a one-time Telegram account link verified by
-  an OTP delivered through the bot.
+  a code delivered through the bot.
 
-It reads through the backend API rather than talking to Postgres directly, so
-the single-writer constraint in ADR 0002 still holds when it arrives.
+It is built as a static export and served by Caddy on the same origin as the
+API. It holds no database credentials and reads and writes only through the
+FastAPI routes; settings changes go through the event inbox and are applied
+by the worker (ADR 0022).
 
-Nothing here yet. Phase 5 begins with interview-mode, not with a scaffold.
+Nothing here yet. Building starts after qa-mode defines the acceptance
+criteria for Phase 5.

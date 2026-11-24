@@ -66,3 +66,11 @@ All secrets live in environment variables only, per the plan's non-functional re
 - A crash takes down the API, the scheduler, and the worker together. For a single-user tool with automatic container restart this is acceptable, but it is a real reduction in isolation compared to option A.
 - The discipline against in-process calls between modules has to be maintained deliberately. It is the kind of boundary that erodes quietly, and once eroded the escape hatch is gone.
 - Timer accuracy now depends on code discipline (strict async) rather than on process isolation. The watchdog exists because of this, and it is not optional.
+
+## Note, 2026-11-25: the settings record
+
+The settings record anticipated above arrives with ADR 0022. Timezone, quiet
+hours, the check-in window and the fixed slot move from the environment to a
+Postgres row, and the environment values become its seed. ADR 0022's live
+settings holder depends on this ADR's single process; splitting the process
+requires revisiting that decision.

@@ -1,7 +1,7 @@
 ---
 type: roadmap
 created: 2026-11-17
-updated: 2026-11-24
+updated: 2026-11-25
 ---
 
 # Roadmap
@@ -18,7 +18,7 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 | M2. Planned course | OpenRouter gateway, course planner with length check, syllabus approval, Exa research with link verification | M1, Exa key, OpenRouter key | P0 |
 | M3. Learning loop | Sessions, text quiz formats and grading, spaced repetition, memory layer, calendar-aware slot picker | M2, hosted mem0, Google Calendar OAuth | P0 |
 | M4. Accountability | Nudge policy module, weekly re-plan with approval, weekly summary, material verifier | M3 | P1 |
-| M5. Surfaces | Voice note answers, Next.js dashboard with settings and login, Octen fallback | M3, ElevenLabs key, Supabase project | P1 |
+| M5. Surfaces | Voice note answers, Next.js dashboard with settings and login, calendar connection through Composio, Octen fallback | M3, ElevenLabs key, Supabase project, Composio account, Octen key, a VPS with a domain and TLS for the dashboard | P1 |
 | M6. Optimization | A/B testing of nudge cadences, cost tracking | M4 | P2 |
 
 ## Feature Checklist
@@ -30,13 +30,13 @@ Plans are written just in time, one per feature, as each phase begins. Items wit
 - [ ] session-engine: Stepwise Telegram sessions at each check-in, reading-led lesson, open until answered with a sliding schedule, pause, snooze, skip, free-form questions, /endcourse and a recorded missed flag (plan: v2, status: approved)
 - [ ] quiz-engine: Multiple choice, explain-it-back, and applied formats from stored reading, three-band grading, Leitner reviews riding on sessions (plan: v1, status: approved)
 - [ ] memory-layer: Session and reported logs in the markdown course file, hosted mem0 for misconceptions, effective explanations and preferences (plan: v1, status: approved)
-- [ ] slot-picker: Google Calendar free and busy check-in slots in a preferred window, fixed-slot fallback, CLI loopback OAuth (plan: v1, status: approved)
+- [ ] slot-picker: Google Calendar free and busy check-in slots in a preferred window, fixed-slot fallback, connected from the dashboard through Composio (ADR 0023, v2 on 2026-11-25; v1's CLI loopback OAuth superseded) (plan: v2, status: approved)
 - [ ] nudge-policy: Configurable escalating nudge cadence with policy ID logging and pause after three missed days (plan: v1, status: approved)
 - [ ] weekly-replan: Automatic weekly re-plan and Telegram summary, applied only after approval (plan: v2, status: approved)
 - [ ] material-verifier: On-request three-band source grading with core idea summary and confirmed alternatives (plan: v1, status: approved)
-- [ ] voice-answers: ElevenLabs speech to text for Telegram voice message quiz answers (plan: none, status: not_started)
-- [ ] dashboard: Next.js progress and settings view, Supabase email OTP login, one-time Telegram account link (plan: none, status: not_started)
-- [ ] search-fallback: Octen fallback when Exa fails or returns nothing (plan: none, status: not_started)
+- [ ] voice-answers: ElevenLabs speech to text for Telegram voice messages, routed wherever typed text is accepted except approvals and confirmations, with a low-confidence repeat request (plan: v1, status: approved)
+- [ ] dashboard: Next.js progress views and a Postgres settings record (timezone, quiet hours, check-in window and fixed slot), Supabase email OTP login, one-time Telegram account link, and the calendar connection moved to Composio, replacing the ADR 0015 token path (plan: v1, status: approved)
+- [ ] search-fallback: Octen search fallback, run inside the call when Exa errors or returns nothing, before the ADR 0009 reformulation and timer retry (plan: v1, status: approved)
 - [ ] nudge-experiments: A/B testing of nudge cadences against the policy ID log (plan: none, status: not_started)
 - [ ] cost-tracking: Per-run token and cost accounting (plan: none, status: not_started)
 - [ ] whatsapp-channel: WhatsApp as an additional channel behind the existing adapter, deferred from v1 by ADR 0005 (plan: none, status: not_started)
@@ -207,6 +207,9 @@ Measurement coverage by milestone:
 | M4 | docs/metrics/nudge-policy_tracking_plan.md | Stall recovery rate, provisional target 60% | draft, same gate |
 | M4 | docs/metrics/weekly-replan_tracking_plan.md | Reinforced-topic recovery, provisional target 60% | draft, same gate |
 | M4 | docs/metrics/material-verifier_tracking_plan.md | Skip resolution rate, provisional target 50% | draft, same gate |
+| M5 | docs/metrics/voice-answers_tracking_plan.md | Voice answer success rate, provisional target 80% | draft, same gate |
+| M5 | docs/metrics/dashboard_tracking_plan.md | Calendar-connected study days, provisional target 90% | draft, same gate |
+| M5 | docs/metrics/search-fallback_tracking_plan.md | Outage-covered topic rate, target 70% | draft, same gate |
 
 All twenty-six M2 events are instrumented in code as of 2026-11-20, behind the
 same ADR 0004 adapter, and an integration test asserts that none of them
@@ -239,7 +242,8 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 4 (item 15) is built on `feat/accountability`; its manual tests,
+Phase 5 (item 16) is planned, architected, QA-defined and has tracking
+plans on `feat/surfaces`; implementation is next. Phase 4 (item 15) is built and merged to `main`; its manual tests,
 release gates and release are next. Course-planner v2 (item 12) and the defect in item 11 are
 done, and Phase 3 (item 14) is built and merged to `main`. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
@@ -480,6 +484,84 @@ unscheduled.
     (items 1 to 8 and 14), so Phase 4 is a fourth layer verified only
     against fakes.
 
+16. **Phase 5 (M5, surfaces): planned, architected, QA-defined and measured 2026-11-25; implementation is next.**
+    Planned on branch `feat/surfaces`, cut from `main` after the Phase 4
+    merge. Three plans, in PRD order:
+    docs/plans/implementation_plan_voice-answers_1.md,
+    docs/plans/implementation_plan_dashboard_1.md and
+    docs/plans/implementation_plan_search-fallback_1.md.
+    **Discovery (interview-mode, user decisions 2026-11-25):** the dashboard
+    ships every PRD section 5.4 view; editable settings are exactly the set
+    Phases 1 to 3 deferred (timezone, quiet hours, check-in window and fixed
+    slot) plus calendar connect and disconnect; the calendar moves to
+    Composio as a full replacement of the ADR 0015 path, so Wiser stores a
+    Composio connection reference and no Google token, and the CLI loopback
+    flow and Fernet cipher are retired; a voice transcript is accepted
+    wherever typed text is, except approvals and pending confirmations,
+    which stay typed only; Octen covers search only and runs inside the call
+    when Exa errors or returns nothing, before any reformulation or timer
+    retry.
+    **Closed 2026-11-25 after vendor research (no open questions remain in
+    any of the three plans):** ElevenLabs `scribe_v3` with the language
+    fixed, confidence from mean word log probability, cost in the same
+    ledger under the ceiling of the scope in force (2 USD planning, 3 USD
+    run), vendor audio retention accepted; Composio's managed app with its
+    default `calendar` and `calendar.events` scopes (accepted over a
+    freebusy-only grant) and its one-year payload logs accepted, with only
+    the free and busy tool ever called; a timezone change applies from the
+    next local day; settings changes go through the inbox and the worker;
+    the dashboard is a static export behind Caddy; Octen has no relevance
+    score, so every Octen hit goes to the model judgement, the fallback
+    lives in the researcher's search step, and every provider call counts
+    against the course search cap.
+    **Approved by the user on 2026-11-25** with no open questions in any
+    of the three plans.
+    **Architecture (2026-11-25), ADRs 0021 to 0024, all accepted:** a
+    pre-routing voice stage in the same run; a live settings holder in the
+    single process with changes applied through the inbox; held messages
+    recomputed when quiet hours change; the link code exempt from quiet
+    hours (ADR 0014 amended); the existing strict settings validator reused;
+    Composio superseding ADR 0015 decisions 1 to 4; the Octen fallback in
+    the researcher with the shared judgement cap raised from 10 to 30 and one
+    verifier call reserved for Octen. ADR 0006 Part 6 adds parameters 49 to 59.
+    Migration 0006 carries every schema change. The plans were corrected in
+    place where the survey contradicted them (the voice ceiling is the scope
+    in force, batch joining happens at grading, validation is the existing
+    rule, Octen hits fetch directly).
+    **QA (2026-11-25):** VA-AC-1 to 19, DA-AC-1 to 21, SF-AC-1 to 16 and
+    the shared P5-AC-1 to 5 (in the voice-answers plan). The Phase 2 to 4
+    release rule carries over with dashboard security added as blocking.
+    Blocking real-world gates: voice threshold calibration on 20 real
+    recordings (9 of 10 clear accepted, 8 of 10 muddled rejected), spoken
+    answer grading at 8 of 10, and all three Composio gates, including a
+    connection still working 8 days after connecting, started on the first
+    day of manual testing. Two edge cases promoted to blocking: a settings
+    change racing a due check-in, and a timezone change across local
+    midnight or daylight saving. The front end is covered by API tests in
+    pytest and manual tests, with no JavaScript test toolchain (user's
+    pick). Manual tests 37 to 47 in docs/user_testing_documentation.md;
+    test 16's connection steps are superseded by test 44. New test aids:
+    `wiser transcribe`, `wiser voice-eval`, `wiser grade-eval --spoken`,
+    `wiser next-slots --record-fixture` and `wiser octen-search`.
+    **Metrics (2026-11-25):** three tracking plans, all `draft` on the
+    shared PostHog gate, every choice a metrics-mode recommendation accepted
+    under the user's delegation. North stars: voice answer success rate
+    (spoken answers graded with no typed follow-up, provisional 80%),
+    calendar-connected study days (provisional 90%, because the dashboard
+    is now the only way to keep the calendar live), and outage-covered topic
+    rate (70%, matching SF-AC-15). One shared review, seven days after the
+    first approved end date of the first course run with Phase 5, or 45
+    days after ship. Fifteen new events, all content-free; `modality` added
+    to two quiz-engine events and `provider` to four researcher events, with
+    the researcher's judgement ceiling raised to 30.
+    **Blast radius to watch:** the settings record replaces environment
+    reads of timezone and quiet hours in about a dozen modules, including
+    the sender, the worker and the slot picker.
+    **Carried risk:** Phases 1 to 4 have not shipped and have not run
+    against real vendors (items 1 to 8, 14 and 15). Phase 5 adds three more
+    vendors (ElevenLabs, Composio, Octen) plus Supabase, and is the first
+    phase that needs a host for its main surface.
+
 ## Architecture Decisions
 
 | ADR | Decision | Status | Feature |
@@ -497,15 +579,47 @@ unscheduled.
 | 0011 | A session machine beside the planner, with an event router above both that assigns every event an owner. Deterministic command table, state-first routing inside a session, every model call (grading included) a step with a deadline, a new `session` timer kind, owner-tagged continuations. LangGraph stays within a step. Records the `scheduled_day` conflict with course-planner v2. Amended 2026-11-21: `/endcourse` with confirmation, the `missed` flag, and `scheduled_day` resolved as the study-day index. Amended 2026-11-24: three Phase 4 owners, a correction to decision 3 (free-form questions are told by rule), and the no-progress trigger beside decision 4. | accepted, amended | session-engine, quiz-engine, course-planner |
 | 0012 | Separate spend budgets for planning (2 USD) and running (3 USD) a course, from an estimate of 0.10 to 0.14 USD per session uncached. A run breach pauses the course. Amended 2026-11-24: Phase 4 calls run on the run budget, check the ceiling first and degrade rather than pause. | accepted, amended | session-engine |
 | 0013 | Learner facts recorded in Postgres with mem0 as a recall index called with `infer: false`, so every model call stays in the ledger. Course file entries upserted by marker. PRD 7.2 met by the log and backups rather than git, a recorded deviation. Amended 2026-11-21: if mem0 needs the account's own model key, one is supplied, with its embedding spend outside the ledger as a recorded deviation. | accepted, amended | memory-layer |
-| 0014 | Replies to the learner's own message within 15 minutes are exempt from quiet hours. Check-ins and anything Wiser starts are always held. A recorded deviation from PRD 5.2's literal wording. | accepted | session-engine |
+| 0014 | Replies to the learner's own message within 15 minutes are exempt from quiet hours. Check-ins and anything Wiser starts are always held. A recorded deviation from PRD 5.2's literal wording. Amended 2026-11-25: a Telegram link code requested from the dashboard is exempt the same way. | accepted, amended | session-engine, dashboard |
 | 0016 | Course-planner v2: a keyword prefilter sends short intake replies that mention days to the extraction slot; the minutes call reports active days and weekly totals, divided in code; `estimated_days` read as study days, with calendar length derived. | accepted | course-planner |
 | 0017 | Phase 4 owners on the event router: `nudge`, `replan` and `verifier` packages and timer kinds; unknown timer kinds become routing errors; one pending request per course; gated model classifiers for plain-word re-plan approval and verify requests, handing back to the session engine; every Phase 4 call on the run budget, checking the ceiling first and degrading rather than pausing. | accepted | nudge-policy |
 | 0018 | Nudges on a no-progress trigger with a new `last_progress_at`, a pure policy registry selected by configuration, fire-time guards, drop rules applied before queueing, a `nudges` log, the `missed` pause reason, and a `/resume` branch that re-sends the pending step. The `missed` flag is unchanged. | accepted | nudge-policy |
 | 0019 | The re-plan owner: weekly clock on active days, a deterministic summary, a validated structured proposal, reinforcement through Leitner resets and a review cap of 3, new write ops for topic spans and course plan fields, a 3-day total end-date cap from the first approval, and completion re-based on the latest approved plan with first-approval values kept. Amended 2026-11-24: the end date is fitted from today, within the same 3-day total cap. | accepted, amended | weekly-replan |
 | 0020 | The material verifier: stored-extract grading into one verdict, a `not_recommended` flag separate from the ingest decision, alternatives through a researcher shared with the planner under per-request caps, and confirmed items inserted with course and topic ids. | accepted | material-verifier |
-| 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. | accepted, amended | slot-picker |
+| 0015 | Google Calendar free and busy only, hand-rolled loopback OAuth with PKCE, the Personal user type (never Testing status, whose tokens expire in 7 days), and the refresh token encrypted at rest in Postgres. Amended 2026-11-21: the account is a personal Gmail account. Decisions 1 to 4 superseded 2026-11-25 by ADR 0023; decisions 5 to 7 stand. | accepted, partly superseded | slot-picker |
+| 0021 | Voice answers: a pre-routing transcription stage in the same run, a typed-reply guard over every confirmation state, ElevenLabs `scribe_v3` behind a `wiser.speech` adapter, confidence from mean word log probability, a spoken-letter normaliser for multiple choice, a separate echo message, and spend in the ledger under the scope in force. | accepted | voice-answers |
+| 0022 | A singleton settings row seeded from the environment, a live settings holder valid in the single process, changes applied by a `settings` owner through the inbox (held messages recomputed, next check-in re-picked, timezone from the next local day), PyJWT verification of Supabase tokens, a hashed Telegram link code, read-only views on existing readers, and a static export served by Caddy. | accepted | dashboard |
+| 0023 | The calendar connection through Composio's managed app with default scopes, free and busy read through one tool, connection state written through the inbox, the Google OAuth code and token cipher removed, and release gates for the undocumented token lifetime and response shape. Supersedes ADR 0015 decisions 1 to 4. | accepted | dashboard, slot-picker |
+| 0024 | Octen as a search fallback inside the researcher's search step, every provider call counted, Octen hits judged by the model with the shared judgement cap raised to 30, one verifier call reserved for Octen, a `provider` column, direct fetch shared by both adapters, and a search auth alert. | accepted | search-fallback |
 
 ## Changelog
+
+- 2026-11-25: Phase 5 tracking plans written for voice-answers, dashboard
+  and search-fallback, on the user's delegation to metrics-mode's
+  recommendations. The quiz-engine and material-researcher tracking plans
+  gain the `modality` and `provider` properties, `search_completed`, and the
+  judgement ceiling of 30.
+
+- 2026-11-25: Phase 5 QA defined. Acceptance criteria, evaluation rules,
+  automated test cases and edge cases added to the three Phase 5 plans,
+  with shared criteria P5-AC-1 to 5. Manual tests 37 to 47 added; test 16's
+  connection steps and prerequisites 10 and 11 marked superseded.
+
+- 2026-11-25: Phase 5 architecture recorded in ADRs 0021 to 0024, with ADR
+  0006 Part 6 (parameters 49 to 59, accepted as a set) and amendments to
+  ADRs 0002, 0014 and 0015. The three Phase 5 plans gain their chosen
+  approach sections and in-place corrections. Linked files brought in line
+  the same day: slot-picker plan v2 (v1 superseded), the slot-picker
+  tracking plan, the PRD to v1.9, and `dashboard/README.md`. The slot-picker
+  feature doc still describes the built ADR 0015 path and is updated by
+  documentation-mode when the Composio change is built.
+
+- 2026-11-25: Phase 5 planned on `feat/surfaces`. Three plans registered as
+  v1 `draft`: voice-answers, dashboard and search-fallback. The dashboard
+  scope adds the calendar connection through Composio as a full replacement
+  of the ADR 0015 token path, which widens M5's dependencies to a Composio
+  account and an Octen key. Later the same day every open question was
+  closed after vendor research and user decisions, and all three plans were
+  approved. Architecture-mode is next.
 
 - 2026-11-21: Fix course-dates-anchored-at-planning-start applied and
   verified. A course's dates came from the day planning began, in UTC, while

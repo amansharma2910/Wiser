@@ -98,3 +98,11 @@ still graded, and the session resumes the next day.
   held, and a reply queued 16 minutes after its inbound message is held.
 - The outbox gains a column and a migration. Existing rows read as not
   exempt.
+
+## Amendment, 2026-11-25: dashboard link code
+
+Chosen by the user on 2026-11-25 (ADR 0022 decision 8). A Telegram link code
+requested from the dashboard is treated as a reply to the learner's own
+action: it is exempt from quiet hours within the same 15-minute window,
+measured from the request. Nothing else the dashboard causes is exempt,
+including the optional settings confirmation (dashboard S5).

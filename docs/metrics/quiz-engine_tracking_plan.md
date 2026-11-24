@@ -5,7 +5,7 @@ status: draft
 review_due: null
 linear_issue: null
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-11-25
 ---
 
 # Tracking Plan: Quiz Engine
@@ -76,8 +76,8 @@ feedback text.**
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
 | `question_asked` | `course_id`, `session_index`, `topic_position`, `format`, `is_review`, `grounded` | When the question is queued |
-| `answer_received` | `course_id`, `session_index`, `format`, `is_review`, `messages_joined` | When the answer is stored, before grading. `messages_joined` counts texts joined from one batch (SE-AC-13) |
-| `answer_graded` | `course_id`, `session_index`, `topic_position`, `format`, `is_review`, `band`, `score`, `study_week`, `via` (`rule` or `model`), `grading_latency_s` | In the commit that stores the band. The north star and both halves are computed from this event |
+| `answer_received` | `course_id`, `session_index`, `format`, `is_review`, `messages_joined`, `modality` (`typed` or `spoken`, added 2026-11-25 for voice-answers; `spoken` when any joined message was a voice note) | When the answer is stored, before grading. `messages_joined` counts texts joined from one batch (SE-AC-13) |
+| `answer_graded` | `course_id`, `session_index`, `topic_position`, `format`, `is_review`, `band`, `score`, `study_week`, `via` (`rule` or `model`), `grading_latency_s`, `modality` (added 2026-11-25, as on `answer_received`) | In the commit that stores the band. The north star and both halves are computed from this event |
 | `grading_delayed` | `course_id`, `format`, `attempt`, `error_class` | When grading fails and a retry timer is set (QE-AC-6) |
 | `review_scheduled` | `course_id`, `topic_position`, `box`, `interval_days` | When a topic's box changes |
 | `grade_disputed` | `course_id`, `format`, `band` | When the learner disputes a grade (S1, committed 2026-11-21) |

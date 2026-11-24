@@ -5,7 +5,7 @@ status: draft
 review_due: null
 linear_issue: null
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-11-25
 ---
 
 # Tracking Plan: Slot Picker
@@ -41,7 +41,7 @@ completion. The split by source is this plan's own measure.
 | Indicator | Traces to | Target | Why it leads |
 | :---- | :---- | :---- | :---- |
 | Fallback rate by reason | SP-AC-3, SP-AC-4, SP-AC-5 | Tracked by reason | Separates a busy calendar (no free fit, expected) from a broken connection (error, timeout, invalid token, which should be zero) |
-| Calendar connection uptime | ADR 0015 | No interruption over a two-week course | Proves the token lifetime decision held. An interruption around day 7 means the OAuth app was left in Testing status |
+| Calendar connection uptime | ADR 0023 | No interruption over a two-week course | Proves Composio's managed grant does not lapse. An interruption around day 7 means it is subject to Google's Testing-status expiry, which Composio does not document (amended 2026-11-25) |
 | Snooze rate | SE-AC-8 | Under 20% of check-ins | Frequent snoozing means the window or the fixed slot is wrong for the learner |
 | Re-check move rate | SP-AC-15 | Tracked | The share of check-ins the fire-time re-check moved. High means picks a day ahead go stale often, which would argue for picking on the day |
 
@@ -50,9 +50,9 @@ completion. The split by source is this plan's own measure.
 | Guardrail | Value | Source |
 | :---- | :---- | :---- |
 | Picks inside quiet hours | **Zero** | SP-AC-6 |
-| Token plaintext in a log, telemetry property or dump | **Zero** | SP-AC-10 |
-| Scopes requested beyond `calendar.freebusy` | **Zero** | SP-AC-11 |
-| Reconnect messages beyond one per token failure | **Zero** | SP-AC-5 |
+| Composio account response or token field in a log, telemetry property or dump | **Zero** | SP-AC-10 (v2) |
+| Composio tools called other than the free and busy query | **Zero** | SP-AC-11 (v2, replacing the freebusy-only scope guardrail, which ADR 0023 retired) |
+| Reconnect messages beyond one per connection failure | **Zero** | SP-AC-5 |
 | Check-ins delayed by a calendar call | **Zero** | SP-AC-4 and the 5 second timeout |
 
 ## 5. Event Taxonomy
@@ -62,17 +62,17 @@ time range from the calendar.**
 
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
-| `slot_picked` | `course_id`, `purpose` (`first`, `next`, `resume`, `snooze` or `recheck`), `source` (`calendar` or `fixed`), `fallback_reason` (`none`, `not_connected`, `no_free_fit`, `error`, `timeout` or `token_invalid`), `moved` | When the slot picker returns a time. `moved` is true only for a fire-time re-check that moved the check-in |
+| `slot_picked` | `course_id`, `purpose` (`first`, `next`, `resume`, `snooze` or `recheck`), `source` (`calendar` or `fixed`), `fallback_reason` (`none`, `not_connected`, `no_free_fit`, `error`, `timeout` or `connection_invalid`, renamed from `token_invalid` in v2), `moved` | When the slot picker returns a time. `moved` is true only for a fire-time re-check that moved the check-in |
 | `calendar_call_failed` | `error_class`, `latency_ms` | On a calendar error or timeout |
-| `calendar_connected` | `user_type` (`personal` or `external_production`) | When `wiser connect-calendar` stores a token. `user_type` records which ADR 0015 path was possible |
-| `calendar_disconnected` | `reason` (`command`, `revoked` or `undecryptable`) | On disconnect, or when a token is found unusable |
+| `calendar_connected` | `provider` (`composio`) | When the worker records an `ACTIVE` Composio connection (v2; `user_type` retired with ADR 0015's OAuth app) |
+| `calendar_disconnected` | `reason` (`dashboard`, `revoked` or `migrated`) | On a dashboard disconnect, a revoked or expired connection, or a v1 token dropped by migration 0006 (v2) |
 | `calendar_reconnect_requested` | `reason` | When the one reconnect message is queued |
 
 ## 6. Unit Economics
 
 | Measure | Definition | Target | Ceiling |
 | :---- | :---- | :---- | :---- |
-| Calendar calls per study day | `freebusy.query` calls | 2: the pick, plus the fire-time re-check (S1, a Must since 2026-11-21) | Google's free quota, far above this |
+| Calendar calls per study day | Composio free and busy tool calls | 2: the pick, plus the fire-time re-check (S1, a Must since 2026-11-21) | Composio's free plan, 20,000 managed-app calls a month, far above this (v2) |
 | Model cost | Model spend attributable to slot picking | **Zero**. Slot choice is a pure function | None |
 
 ## 7. Review Checkpoint

@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-24, with Phase 4 tests 29 to 36 (nudges, the weekly re-plan and the material verifier) and the approved end date wording in tests 19 and 20 amended for re-plans. Previously 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
+Last updated: 2026-11-25, with Phase 5 tests 37 to 47 (voice answers, the dashboard, the Composio calendar connection and the Octen fallback), and test 16's connection steps and prerequisites 10 and 11 superseded by test 44. Previously 2026-11-24, with Phase 4 tests 29 to 36 (nudges, the weekly re-plan and the material verifier) and the approved end date wording in tests 19 and 20 amended for re-plans. Previously 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -25,8 +25,8 @@ For tests 11 to 15 you additionally need:
 
 For tests 16 to 27 you additionally need:
 
-10. A Google Cloud project with an OAuth client of the **Desktop app** type, owned by the personal Gmail account whose calendar Wiser reads (ADR 0015 amendment), created with the **Personal** user type if your account offers it, otherwise External and moved to **In production**. Never leave it in Testing: its sign-ins expire after seven days and test 16 step 9 will catch it. The client ID and secret go in `.env`.
-11. `WISER_TOKEN_ENCRYPTION_KEY` in `.env`, generated once and kept. Losing it means connecting the calendar again.
+10. **Superseded from Phase 5 by prerequisite 24 (Composio, ADR 0023).** A Google Cloud project with an OAuth client of the **Desktop app** type, owned by the personal Gmail account whose calendar Wiser reads (ADR 0015 amendment), created with the **Personal** user type if your account offers it, otherwise External and moved to **In production**. Never leave it in Testing: its sign-ins expire after seven days and test 16 step 9 will catch it. The client ID and secret go in `.env`.
+11. **Superseded from Phase 5; the setting no longer exists.** `WISER_TOKEN_ENCRYPTION_KEY` in `.env`, generated once and kept. Losing it means connecting the calendar again.
 12. A mem0 API key in `.env`, from an account created at least a day before you test, so that a real memory can be searched. If the account is past mem0's 30 day free period and mem0 requires your own model key, that key must be set up in the mem0 account as the memory-layer plan records, with a spend limit at its provider (ADR 0013 amendment).
 13. A Google Calendar you can edit, so you can create and delete busy blocks during test 16.
 14. The hand-labelled grading set checked into the repository for test 17, and a second person if possible, because a labeller checking their own labels against a grader is weaker evidence.
@@ -389,6 +389,8 @@ This test can run against the fake gateway and cost nothing, except for step 7, 
 
 ## Test 16: Calendar Connection and Slot Picking
 
+**From Phase 5, steps 2 to 4 and 8 to 11 are superseded by test 44**, which connects through the dashboard and Composio (ADR 0023). Steps 1 and 5 to 7 still describe slot picking and are repeated in test 44.
+
 **Proves:** SP-AC-1, SP-AC-2, SP-AC-3, SP-AC-5, SP-AC-10, SP-AC-11, SP-AC-13, and the token lifetime decision in ADR 0015.
 
 Run this on your laptop or wherever a browser can reach `127.0.0.1` on the machine running the command.
@@ -595,7 +597,7 @@ Follow test 8's procedure on a course that has completed at least one session an
 | 1 | Run test 8 steps 1 to the restore | The database and the course file archive restore from the same run |
 | 2 | Compare `select count(*) from learner_facts;` before and after | Identical |
 | 3 | Open the restored course file | Its session blocks match the restored `learning_sessions` rows |
-| 4 | Run `wiser next-slots` | Picks come from the calendar, so the restored token decrypts with the production key |
+| 4 | Run `wiser next-slots` | Picks come from the calendar, so the restored token decrypts with the production key. **From Phase 5 there is no token; this step is superseded by test 47 step 4** |
 
 **Fails if:** facts are missing, OR the course file and database disagree after restore, OR the restored token will not decrypt.
 
@@ -830,6 +832,284 @@ Needs a course, the clock offset, and the run ceiling lowered to at or below wha
 
 ---
 
+# Phase 5: Surfaces
+
+Tests 37 to 47 cover Phase 5: voice answers, the dashboard with its settings
+and Composio calendar connection, and the Octen search fallback. Voice tests
+spend a little real money (ElevenLabs bills about 0.20 USD per hour of audio,
+so fractions of a cent per note); the fallback tests plan real courses.
+
+**Start test 44 Part A on your first day of testing.** Its 8-day check is
+release blocking and runs in parallel with everything else.
+
+For tests 37 to 47 you additionally need:
+
+19. An ElevenLabs API key in `.env`.
+20. Twenty voice recordings for test 40, made on the phone you use for
+    Telegram and saved outside the repository, for example in
+    `~/wiser-voice-set/`: ten clear spoken answers, and ten deliberately
+    muddled ones (mumbled, whispered, with loud music behind, or held far
+    from the phone). Name each file and record its label, `clear` or
+    `muddled`, in `backend/evals/voice_set_labels.json` **before** running
+    anything against them.
+21. The ten spoken-style answers tagged `spoken` in
+    `backend/evals/grading_set.json`, with human labels, ideally confirmed by
+    a second person.
+22. A Supabase project: email sign-in on, **"Allow new users to sign up" off**,
+    the Magic Link email template changed to show the code (`{{ .Token }}`),
+    and your own user created once in the project. Its URL and keys in `.env`,
+    and your email as the allowed dashboard email.
+23. A second email address you can read, for the rejection step, **also created as a user in the Supabase project**, so it receives a real sign-in code and the rejection is Wiser's, not Supabase's.
+24. A Composio account with a Google Calendar auth config using Composio's
+    managed app. Its API key and auth config id in `.env`.
+25. An Octen API key with balance, in `.env`.
+26. The dashboard address. Deployed, `https://<your-domain>/`. Locally,
+    `http://localhost/`.
+
+**Phase 5 queries.** Settings are the single row of `settings` and the audit
+trail is `settings_changes`. The Telegram link is the single row of
+`telegram_link`. Transcripts are columns on `events`. Search provenance is
+`read_list_items.provider`. Transcription spend is in `model_calls` with
+`task_slot = 'transcribe'`.
+
+## Test 37: Voice Answers in a Session
+
+**Proves:** VA-AC-1, VA-AC-2, VA-AC-3, VA-AC-15, VA-AC-20.
+
+Uses a compressed course with at least one explain-it-back and one multiple
+choice question. Check the startup log first: it must not say voice is
+disabled.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | At an explain-it-back question, hold the microphone button in Telegram and answer clearly in two or three sentences | Two messages arrive: first "Heard: ..." quoting what you said, then the grade and feedback, the same shape as a typed answer |
+| 2 | Run `select kind, transcript, transcript_confidence, transcript_vendor, voice_duration_secs from events where kind = 'voice' order by id desc limit 1;` | Your words, a confidence between 0 and 1, `elevenlabs`, and the note's length in seconds |
+| 3 | At a multiple choice question, say "option B" | "Heard: option B", then the question is graded as if you had typed B |
+| 4 | At the next multiple choice question, say "B or C" | Wiser says it did not catch that and asks you to repeat or type. No grade. Type the letter and it is graded normally |
+| 5 | At a free-text question, send a voice note of three seconds of silence | The same repeat-or-type reply. No "Heard:" message and no grade |
+| 6 | Run `docker compose logs app \| grep -i -E "api.telegram.org/file\|bot[0-9]+:"` | Nothing. The file address carries the bot token and must never be logged |
+| 7 | Check that no audio file exists anywhere Wiser writes: `docker compose exec app find / -name "*.oga" -o -name "*.ogg" 2>/dev/null` | Nothing |
+| 8 | On a new course, answer the minutes-per-day intake question by voice ("about forty five minutes") | It is recorded as 45, exactly as the typed answer would be. This is VA-AC-20 |
+| 9 | During a session, ask a question about the topic by voice | It is answered as a typed question would be |
+
+**Fails if:** a voice answer is graded without an echo, OR an ambiguous or silent note is graded, OR a token or file address appears in the logs, OR audio is found on disk.
+
+---
+
+## Test 38: Voice and Confirmations
+
+**Proves:** VA-AC-4, VA-AC-5, VA-AC-6 (advisory), VA-AC-7.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | With no course and no setup in progress (after `/endcourse` on a previous course), say "I want to learn CSS grid" | Wiser asks you to type to start a course. No `model_calls` row with `task_slot = 'transcribe'` is added |
+| 2 | Start a course by typing. When the syllabus arrives for approval, say "yes, approve it" | Wiser asks you to type your reply. The syllabus is **not** approved: no course is created and the planner is still waiting |
+| 3 | Type your approval | The course is approved as usual |
+| 4 | Send `/endcourse`, then say "yes" | Wiser asks you to type. Run `select end_requested_at from courses where id = <course id>;`: still set. The course is not ended |
+| 5 | Type "no" | The course continues |
+| 6 | Send `/verify 1` and, when asked to confirm, say "yes" | Wiser asks you to type. The confirmation is still pending |
+| 7 | Set the clock offset forward 15 minutes, restart, then send a voice question about the topic | It is answered normally. The lapsed verify request is cleared. Advisory (VA-AC-6) |
+| 8 | Reach a pending re-plan as in test 31, then say "approve the plan" | No approval. `select status from replan_proposals order by id desc limit 1;` still shows it pending |
+| 9 | With the re-plan still pending and a quiz question open, answer the question by voice | Graded normally |
+
+**Fails if:** any spoken reply approves, ends, confirms or cancels anything, OR a pending request disappears after a voice reply inside its window.
+
+---
+
+## Test 39: Voice Limits, Spend and Outage
+
+**Proves:** VA-AC-9, VA-AC-11, VA-AC-12, VA-AC-13, VA-AC-14.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | At a free-text question, send a voice note longer than 3 minutes | Wiser asks for a shorter answer or a typed one. No new `transcribe` row in `model_calls` |
+| 2 | Run `select budget_scope, model, cost_usd, cost_source from model_calls where task_slot = 'transcribe' order by id desc limit 3;` | One row per earlier voice note, model `scribe_v3`, source `table`, cost about the note's seconds times 0.20 divided by 3600, and the course's run scope |
+| 3 | Lower the run ceiling as in test 23 to at or below what the course has spent, restart, then answer by voice | Wiser asks you to type. No new `transcribe` row. `select paused_reason from courses where id = <course id>;` is null |
+| 4 | Restore the ceiling. Remove the ElevenLabs key from `.env` and restart | The startup log has one warning that voice is disabled. The process runs |
+| 5 | Send a voice note | Wiser asks you to type. Nothing else happens |
+| 6 | Set the key to a wrong value, restart, and send three voice notes | Each gets the type-it reply. Exactly **one** alert email arrives |
+| 7 | Restore the real key and restart | Voice works again |
+
+**Fails if:** a long note is transcribed, OR spend is missing or in the wrong scope, OR the ceiling pauses the course from a voice note, OR a missing key stops the process, OR more than one alert arrives.
+
+---
+
+## Test 40: Voice Calibration and Grading Gates
+
+**Proves:** VA-AC-17, VA-AC-18, VA-AC-19 (advisory). **Release blocking.**
+
+Run on your laptop, where the recordings are.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Confirm the labels in `backend/evals/voice_set_labels.json` match your twenty files, and that they were written before any run | Ten `clear`, ten `muddled` |
+| 2 | Run `uv run --directory backend wiser transcribe ~/wiser-voice-set/<one clear file>` | The transcript, a confidence and the duration. Advisory |
+| 3 | Run `uv run --directory backend wiser voice-eval ~/wiser-voice-set` | Each file with accept or reject, then a summary. At least **9 of 10** clear files accepted and at least **8 of 10** muddled files rejected |
+| 4 | If step 3 fails, you may change the confidence threshold (parameter 49) **once**, restart, and rerun the whole set | Record both runs. Never relabel or re-record to make a number pass |
+| 5 | Confirm the ten items tagged `spoken` in `backend/evals/grading_set.json`, ideally with a second person | Labels agreed before grading is seen |
+| 6 | Run `docker compose exec app wiser grade-eval --spoken` | At least **8 of 10** grades agree with the labels |
+
+**Fails if:** fewer than 9 clear accepted or fewer than 8 muddled rejected after at most one threshold change, OR fewer than 8 of 10 grades agree.
+
+---
+
+## Test 41: Dashboard Sign-In and Telegram Link
+
+**Proves:** DA-AC-1, DA-AC-3, DA-AC-4. **Release blocking.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Open the dashboard address in a browser | A sign-in page asking for your email |
+| 2 | Enter your **second** email address and the code it receives | Supabase signs it in, but Wiser refuses: the page says this account is not allowed, and no course data or link option appears. The app log has one line recording a refused sign-in, with no token in it |
+| 3 | In a private window, open `<dashboard address>/api/dashboard/course` | 401. No course data |
+| 4 | Enter your own email | A six-digit code arrives by email. Entering it signs you in |
+| 5 | Look at the page | It asks you to link Telegram and shows no course data |
+| 6 | **Between 22:00 and 08:00**, click "Link Telegram" | Within seconds the bot sends you a code on Telegram, even inside quiet hours, because a code you asked for is exempt |
+| 7 | Run `select * from telegram_link;` | The row has a hash, an expiry and an attempt count. The code you received does not appear anywhere in it |
+| 8 | Wait 11 minutes, then enter that code | Refused as expired |
+| 9 | Request a new code and enter a wrong code five times | After the fifth, the page says linking is locked for 15 minutes |
+| 10 | After the lockout, request a new code and enter it correctly | Linked. The course appears |
+| 11 | Enter the same code again from another browser | Refused. Codes work once |
+
+**Fails if:** the second email can sign in, OR any course data shows before linking, OR the code is readable in the database, OR an expired, reused or sixth wrong code is accepted, OR the code is held until morning.
+
+---
+
+## Test 42: Dashboard Views
+
+**Proves:** DA-AC-5, DA-AC-20 and DA-AC-21 (both advisory).
+
+Use the Phase 4 course from tests 29 to 33, which has nudges, a weekly summary and a skipped source.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Open the overview | The syllabus with each topic's dates and a status (not started, in progress or done) that matches `/status` on Telegram |
+| 2 | Open mastery | Each topic shows its review box and answers by band. The topics flagged weak are the same ones the last weekly summary named |
+| 3 | Open the score trend | Weekly averages; the first and latest match `/status` |
+| 4 | Open session history | Every session with its date and outcome. Compare with `select id, status, closed_at, missed from learning_sessions where course_id = <course id> order by id;` |
+| 5 | Open the read list | Every item, including the skipped source marked not recommended with its verdict and justification |
+| 6 | Open upcoming timers | The next check-in and any nudge or re-plan due. Compare with `select kind, due_at from timers where status = 'pending' order by due_at;` |
+| 7 | Open the nudge log | Each nudge with its level, policy ID and whether it was sent or dropped. Compare with the `nudges` table |
+| 8 | Narrow the browser to phone width | Everything readable with no sideways scrolling. Advisory |
+| 9 | Open past courses | Earlier courses listed and readable, with no edit controls. Advisory |
+
+**Fails if:** any view disagrees with the database or with what Telegram showed, OR the weak topics differ from the weekly summary's.
+
+---
+
+## Test 43: Dashboard Settings
+
+**Proves:** DA-AC-6, DA-AC-7, DA-AC-8, DA-AC-9, DA-AC-10, DA-AC-11.
+
+Do not restart the app at any point in this test unless a step says so. That
+is part of what it proves.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | On the settings page, enter a fixed slot of 23:00 and save | Refused with a plain message about quiet hours. `select count(*) from settings_changes;` is unchanged |
+| 2 | Enter a window of 21:00 to 23:00 and save | Refused: it overlaps quiet hours |
+| 3 | Enter the timezone "Mars/Olympus" and save | Refused as an unknown timezone |
+| 4 | Change the window to 19:00 to 21:00 and the fixed slot to 20:00, and save | The page shows the change as pending, then applied within a few seconds |
+| 5 | Run `select * from settings_changes order by id desc limit 1;` | One entry with the old and new values |
+| 6 | Run `select count(*) from timers where kind = 'session' and status = 'pending';` and send `/status` | Exactly 1. The next check-in is at or after 19:00 on the next study day |
+| 7 | With a check-in due in about 2 minutes, change the window again and save | Exactly **one** check-in arrives, at a time valid under the new window. Never two. Promoted edge case, blocking |
+| 8 | At about 22:30, change any setting | If the optional confirmation (S5) is built, it is held: `select send_after from outbox order by id desc limit 1;` shows 08:00 tomorrow |
+| 9 | Change quiet hours to 21:30 to 22:45 (window and slot still outside them) | The held confirmation's `send_after` moves to 22:45 and it arrives then. If S5 is not built, record step 8 and 9 as not run; the automated test covers DA-AC-8 |
+| 10 | Restore quiet hours to 22:00 to 08:00 | Applied without a restart |
+| 11 | Set the clock offset so it is 23:50 local, restart, and change the timezone to Europe/London | The page says the new timezone applies from tomorrow. Tonight's check-ins and quiet hours still follow the old timezone |
+| 12 | Move the offset to the next morning and restart | Check-ins now follow London time. `select id, missed from learning_sessions where course_id = <course id> order by id;` is unchanged from before step 11. Promoted edge case, blocking |
+| 13 | Restore your timezone, unset the offset and restart | No CRITICAL line |
+
+**Fails if:** an invalid setting is saved, OR a change needs a restart to take effect, OR two check-ins arrive in step 7, OR a session's missed flag changes in step 12, OR an applied change has no audit entry.
+
+---
+
+## Test 44: Calendar Through Composio
+
+**Proves:** DA-AC-14, DA-AC-15, DA-AC-16, DA-AC-19, and slot-picker v2
+SP-AC-1, SP-AC-2, SP-AC-3, SP-AC-5, SP-AC-10, SP-AC-11, SP-AC-13.
+**Release blocking.** Replaces the connection steps of test 16.
+
+**Part A, day 1.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | If the calendar was connected under Phase 3, check Telegram after upgrading | Exactly one message asking you to reconnect from the dashboard. The settings page shows "needs reconnecting" |
+| 2 | Run `docker compose exec app wiser next-slots` | Seven picks at the fixed slot. This is SP-AC-1 |
+| 3 | On the settings page click "Connect calendar" | Google's consent page, presented through Composio, asking for calendar access. This wider access is expected (ADR 0023) |
+| 4 | Approve | Back on the dashboard, the calendar shows as connected within a minute. Refreshing the page twice does not create a second connection |
+| 5 | Run `next-slots` with nothing booked tomorrow between 18:00 and 21:00 | Tomorrow's pick is from the calendar |
+| 6 | Book a busy event tomorrow 18:00 to 19:00 and run `next-slots` | 19:00. This is SP-AC-2 |
+| 7 | Extend it to cover 18:00 to 21:00 and run `next-slots` | The fixed slot. This is SP-AC-3 |
+| 8 | Run `select * from calendar_connections;` and `docker compose logs app \| grep -i -E "access_token\|refresh_token"` | A connected account id and no token anywhere. No log matches. This is SP-AC-10 |
+| 8a | In the Composio dashboard, open the execution logs for this connected account | Every execution is `GOOGLECALENDAR_FREE_BUSY_QUERY`. No other tool was called. This is SP-AC-11 |
+| 8b | Run `docker compose exec app wiser next-slots --record-fixture /tmp/composio_freebusy_live.json`, copy it out with `docker compose cp app:/tmp/composio_freebusy_live.json backend/tests/fixtures/`, then run the Composio contract test | The fixture holds busy intervals and no account identifiers, and the contract test passes against it. This is DA-AC-19's recorded payload |
+| 9 | **Write down today's date and time.** | Part B starts 8 days later |
+
+**Part B, at least 8 days after step 4.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 10 | Run `next-slots` | Picks still come from the calendar. A fallback with a reconnect message fails this test and stops the release (ADR 0023) |
+| 11 | Remove access for Composio at your Google account's third-party connections page, then run `next-slots` on each of three days (or with the clock offset) | Fixed slot each time, exactly **one** reconnect message pointing to the dashboard, and one alert email. This is SP-AC-5 |
+| 12 | Reconnect from the dashboard, then click "Disconnect calendar" | The dashboard shows not connected, `next-slots` shows the fixed slot, and Composio no longer appears in Google's third-party connections. This is SP-AC-13 |
+
+**Fails if:** the connection lapses within 8 days, OR any pick ignores a busy block, OR a token appears in the database or logs, OR more than one reconnect message arrives, OR the disconnect leaves access at Google.
+
+---
+
+## Test 45: Search Fallback With Exa Down
+
+**Proves:** SF-AC-1, SF-AC-4, SF-AC-8, SF-AC-9, SF-AC-11, SF-AC-13, SF-AC-15, SF-AC-16 (advisory). **Release blocking.**
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Set `WISER_EXA_BASE_URL=http://127.0.0.1:9` in `.env` and restart | The startup log names the real Exa and Octen adapters, not fakes |
+| 2 | Start a course on a narrow concept and approve it | A syllabus with a verified read list arrives. Every link opens in a browser |
+| 3 | Run `select topic_index, provider, judge from read_list_items where decision = 'accepted' and session_id = (select session_id from courses where id = <course id>);` | Every accepted item has provider `octen` and judge `model`, and at least 70 percent of the course's topics have one. Any topic without one is named as unsourced in the syllabus |
+| 4 | Run `docker compose logs app \| grep -i "search provider call"` | For each query, an `exa` line with a failed outcome followed by an `octen` line marked as fallback. No line contains the query text |
+| 5 | Complete the first session | Its questions are about the readings on the list |
+| 6 | Restore the base URL, set the Exa key to a wrong value, restart, and plan another course | It still plans, from Octen. Exactly **one** alert email about the Exa key |
+| 7 | Restore the real key and restart. Plan a third course | Items have provider `exa` again |
+| 8 | Run `docker compose exec app wiser octen-search "css grid layout"` | Hits with their judgements. Advisory |
+
+**Fails if:** no course can be planned with Exa down, OR an Octen item was accepted without a model judgement, OR a link on the list does not open, OR more than one alert arrives.
+
+---
+
+## Test 46: Verifier Alternatives With Exa Down
+
+**Proves:** SF-AC-12.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | With Exa unreachable as in test 45 step 1, `/verify` a weak source until one gets a skip verdict, as in test 33 | Alternatives are offered |
+| 2 | Reply "1" | The alternative joins the read list. Its `provider` is `octen` |
+| 3 | Remove the Octen key as well, restart, and `/verify` another weak source that gets a skip verdict | Wiser says it could not search for alternatives just now and will try again. The logs show exactly one search provider call for this attempt, and one per later retry attempt, never two in one attempt |
+| 4 | Restore both, and restart | Normal operation |
+
+**Fails if:** alternatives fail with Octen available, OR a second search is made with no Octen key.
+
+---
+
+## Test 47: Backup and Restore After Phase 5
+
+**Proves:** P5-AC-1 in operation, and the restore obligations of ADRs 0022 to 0024.
+
+Follow test 8's procedure on a course with a linked dashboard, a changed setting, a connected calendar and at least one Octen item.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Run test 8 steps 1 to the restore | The database and course files restore from the same run |
+| 2 | Compare `select * from settings;` and `select count(*) from settings_changes;` before and after | Identical |
+| 3 | Sign in to the dashboard | Still linked; no new link code needed |
+| 4 | Run `wiser next-slots` | Picks come from the calendar, with no reconnect needed |
+| 5 | Compare `select provider, count(*) from read_list_items group by provider;` | Identical |
+
+**Fails if:** settings, the link, the calendar connection or provenance is lost on restore.
+
+---
+
 ## Reporting a Failure
 
 When a test fails, record all of the following, because delivery bugs are often not reproducible from the symptom alone:
@@ -863,3 +1143,10 @@ For tests 29 to 36, also record:
 18. The clock offset in force at each step, and the rows of `nudges` for the course.
 19. For a re-plan failure, the rows of `replan_proposals` and the first and latest plan values on the course.
 20. For a verifier failure, the item's verdict columns and whether a pending request was set at the time.
+
+For tests 37 to 47, also record:
+
+21. For a voice failure, the event's `transcript`, `transcript_confidence` and `voice_duration_secs`, and whether the startup log said voice was disabled. Never attach the recording to a public issue.
+22. For a dashboard failure, the page, the time, the HTTP status the browser received, and the latest rows of `settings_changes`. Never paste a sign-in token or link code.
+23. For a calendar failure, the `calendar_connections` row (it holds no secret), the date of the connection, and each pick's source from `wiser next-slots`.
+24. For a fallback failure, the `search_issued` log lines for the pass and the `provider`, `judge` and `decision` of each read list item.

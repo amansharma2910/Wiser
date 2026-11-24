@@ -2,11 +2,11 @@
 type: implementation_plan
 feature: slot-picker
 version: 1
-status: approved
+status: superseded
 unplanned: false
 linear_issue: null
 created: 2026-11-21
-updated: 2026-11-21
+updated: 2026-11-25
 ---
 
 # Implementation Plan: Slot Picker

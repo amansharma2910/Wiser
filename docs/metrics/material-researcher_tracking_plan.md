@@ -5,7 +5,7 @@ status: draft
 review_due: null
 linear_issue: null
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-25
 ---
 
 # Tracking Plan: Material Researcher
@@ -60,10 +60,11 @@ Seven events. No property carries a URL, page text, a concept or a query string:
 
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
-| `search_issued` | `course_id`, `topic_index`, `attempt`, `reformulated` | In the researcher, immediately before the search call |
-| `candidate_accepted` | `course_id`, `topic_index`, `judge`, `score_relative`, `domain_hash` | After a candidate passes the gate and before the row is written |
-| `candidate_rejected` | `course_id`, `topic_index`, `reason`, `score_relative` | On every rejection. `reason` is one of `no_content`, `empty_content`, `below_floor`, `below_band`, `duplicate`, `domain_cap`, `judgement_failed`, `judgement_rejected` |
-| `judgement_escalated` | `course_id`, `topic_index`, `score_relative` | When a borderline score triggers the single model judgement, before the gateway call |
+| `search_issued` | `course_id`, `topic_index`, `attempt`, `reformulated`, `provider` (`exa` or `octen`), `fallback` (added 2026-11-25, ADR 0024) | In the researcher, immediately before each provider call |
+| `search_completed` | `course_id`, `topic_index`, `provider`, `fallback`, `outcome` (`ok`, `empty`, `transient`, `auth`), `hits`, `latency_ms` | Immediately after each provider call returns or raises. Added 2026-11-25; defined in the search-fallback plan |
+| `candidate_accepted` | `course_id`, `topic_index`, `judge`, `score_relative`, `domain_hash`, `provider` (added 2026-11-25) | After a candidate passes the gate and before the row is written |
+| `candidate_rejected` | `course_id`, `topic_index`, `reason`, `score_relative`, `provider` (added 2026-11-25) | On every rejection. `reason` is one of `no_content`, `empty_content`, `below_floor`, `below_band`, `duplicate`, `domain_cap`, `judgement_failed`, `judgement_rejected`, and from 2026-11-25 `judgement_cap` (an unjudged Octen hit) |
+| `judgement_escalated` | `course_id`, `topic_index`, `score_relative` (null for Octen hits), `provider` (added 2026-11-25) | When a borderline score triggers the single model judgement, before the gateway call |
 | `research_budget_exhausted` | `course_id`, `budget_kind` | When any of the four budgets is reached. `budget_kind` is `searches_topic`, `searches_course`, `retrievals` or `judgements` |
 | `topic_left_unsourced` | `course_id`, `topic_index`, `reason` | When a pass finishes a topic with nothing accepted. `reason` distinguishes `no_results`, `all_rejected` and `budget_exhausted`, which is what makes the north star diagnosable |
 | `research_retry_scheduled` | `course_id`, `attempt`, `delay_s`, `error_class` | When a transient failure schedules its retry timer |
@@ -76,7 +77,7 @@ Seven events. No property carries a URL, page text, a concept or a query string:
 | :---- | :---- | :---- | :---- |
 | Searches per course | Count of `search_issued` per course | Tracked | **20**, per ADR 0006 parameter 18 |
 | Retrievals per course | Content retrievals per course | Tracked | **40** |
-| Escalated judgements per course | Count of `judgement_escalated` | Under 10 | **10** |
+| Escalated judgements per course | Count of `judgement_escalated` | Under 10 when Exa never failed | **30**, raised from 10 on 2026-11-25 (ADR 0024, ADR 0006 parameter 18) so Octen hits can be judged during an outage. The search-fallback plan guards the normal-operation median at 10 |
 | Model cost attributable to research | Sum of `cost_usd` for the research task slot, per course | Under **0.25 USD** | Shares the 2 USD course ceiling |
 | Stored content per course | Sum of stored extract sizes | Tracked | 20,000 characters per item |
 

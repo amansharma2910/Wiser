@@ -165,3 +165,52 @@ Phase 4 adds nudges, the weekly summary and re-plan, and the material verifier (
 ### Consequences of this amendment
 
 Eleven values chosen from reasoning rather than measurement. Parameters 38, 39 and 42 shape what the learner experiences and will want tuning after the first course with nudges. Parameter 41 is the most consequential, because the completion metric now moves with approved re-plans (ADR 0019). Parameters 45, 46 and 48 are cost bounds.
+
+## Amendment, 2026-11-25: Phase 5 parameters
+
+Phase 5 adds voice answers, the dashboard with its settings record and
+Composio calendar connection, and the Octen search fallback (ADRs 0021 to
+0024). Their numbers follow the format of Parts 2 to 5: every value is
+configuration, never a literal, and the acceptance criteria assert the
+configured value. Parameters 49 to 51 and 53 were accepted with the
+voice-answers plan, and the changes to parameters 18 and 48 were chosen by
+the user, all on 2026-11-25. Parameters 52 and 54 to 59 were accepted by the
+user as one set the same day.
+New vendors: ElevenLabs, Supabase Auth, Composio and Octen. New library:
+`PyJWT` with its crypto extra (ADR 0022).
+
+### Part 6: Phase 5 parameters
+
+| # | Parameter | Value | Reasoning |
+| :---- | :---- | :---- | :---- |
+| 49 | Voice confidence threshold | **0.5**, the exponential of the mean word `logprob` | ADR 0021. A starting value, calibrated on real recordings before release (voice-answers S2). |
+| 50 | Voice duration cap | **180 seconds** | Bounds cost and the step budget. A spoken explain-it-back answer fits comfortably. |
+| 51 | Echo length | **200 characters** | Enough to show a mishearing without repeating a long answer back. |
+| 52 | ElevenLabs timeout | **30 seconds** | ADR 0021 decision 12. A quarter of the 120 second step budget (parameter 8). |
+| 53 | Transcription cost rate | **0.20 USD per audio hour** | ElevenLabs batch Scribe price on 2026-11-25. Configuration, so a price change is not a code change. |
+| 54 | Telegram link code lifetime | **10 minutes** | ADR 0022. Short enough to be single-sitting, long enough to switch apps. |
+| 55 | Link code wrong attempts | **5** | ADR 0022. Then a lockout. |
+| 56 | Link code lockout | **15 minutes** | ADR 0022. Slows guessing without stranding the learner. |
+| 57 | Supabase JWKS cache | **at most 600 seconds** | Supabase's edge caches its JWKS for 10 minutes and advises against caching longer. |
+| 58 | Octen timeout | **15 seconds** | ADR 0024. Octen claims low latency; a fallback that waits as long as the primary would double a failed step. |
+| 59 | Voice work per run | **60 seconds**, with at most 1 retry per transcription | ADR 0021 decision 12. Half the step budget, so a batch of voice notes cannot starve the rest of the run. |
+
+**Changed values:**
+
+- **Parameter 18:** escalated judgements rise from **10 to 30 per course**,
+  shared by Exa and Octen (ADR 0024 decision 6, chosen by the user). The
+  other three research caps are unchanged. Every provider call counts as a
+  search against the 20-search course cap.
+- **Parameter 48:** verifier research per request becomes **1 search plus 1
+  call reserved for the fallback provider, and at most 6 candidate fetches**
+  (ADR 0024 decision 7, chosen by the user). Judgements stay at 2.
+
+**Task slot added (ADR 0008):** `transcribe`, used for the ledger row of each
+transcription (ADR 0021 decision 6). It selects no model through OpenRouter.
+
+### Consequences of this amendment
+
+Eleven new values and two changed ones. Parameter 49 is the least measured and
+gates release on calibration. Parameter 18's change raises normal-operation
+judgement spend within the unchanged 2 USD planning ceiling. Parameters 54 to
+56 are security bounds on the only credential the dashboard issues.
