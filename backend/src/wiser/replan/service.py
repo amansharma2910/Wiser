@@ -19,7 +19,7 @@ approve or decline goes back to the session engine.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -56,6 +56,7 @@ from wiser.repository import (
     review_states,
 )
 from wiser.session import entries
+from wiser.session.state import TopicSpan, topic_last_session
 from wiser.telemetry.base import Event, Telemetry
 
 log = get_logger(__name__)
@@ -227,7 +228,7 @@ class Replanner(OwnerBase):
         assert course is not None  # noqa: S101  loaded by the caller
         if course.status is not CourseStatus.ACTIVE or course.next_weekly_at is None:
             return
-        if payload.get("due") != course.next_weekly_at.isoformat():
+        if instant(payload.get("due")) != course.next_weekly_at:
             return
         state = await self._state(course, now=now)
         reason = self._no_proposal_reason(course, state, trigger="weekly", now=now)
@@ -320,7 +321,11 @@ class Replanner(OwnerBase):
             )
             ctx.scratch["no_proposal"] = "validation"
             return None
-        end = rules.new_end(course.start_date, proposal.estimated_days, course.active_days)
+        end = rules.fitted_end(
+            now.astimezone(self.tz).date(),
+            proposal.estimated_days - state["closed"],
+            course.active_days,
+        )
         first_end = course.first_end_date or course.estimated_end_date
         async with self._db.acquire() as conn:
             proposal_id = await conn.fetchval("select nextval('replan_proposals_id_seq')")
@@ -374,7 +379,8 @@ class Replanner(OwnerBase):
             spans=state["spans"],
             taught_through=state["taught_through"],
             weak=state["summary"].weak_topics,
-            start=course.start_date,
+            today=state["today"],
+            closed=state["closed"],
             active_days=course.active_days,
             first_end=course.first_end_date or course.estimated_end_date,
             max_total_shift_days=self._settings.replan_max_total_shift_days,
@@ -428,6 +434,9 @@ class Replanner(OwnerBase):
         if result.intent == "approve":
             await self._apply(ctx, pending, via="classifier", inbound_at=inbound_at, now=now)
         elif result.intent == "decline":
+            # One pending request at a time: an answer here clears an end
+            # request, so a later "yes" cannot be read against it.
+            self.set_course(ctx, end_requested_at=None)
             ctx.outcome.writes.append(
                 DomainWrite(
                     op=DomainOp.SET_REPLAN_STATUS,
@@ -482,7 +491,12 @@ class Replanner(OwnerBase):
                 inbound_at=inbound_at,
             )
             return
-        end = date.fromisoformat(body["estimated_end_date"])
+        # Re-fitted from today, as validated: approval a day later moves it.
+        end = rules.fitted_end(
+            state["today"], proposal.estimated_days - state["closed"], course.active_days
+        )
+        body = {**body, "estimated_end_date": end.isoformat()}
+        self.set_course(ctx, end_requested_at=None)
         review_cap = max(
             course.review_cap or self._settings.review_cap_per_session,
             self._settings.replan_review_cap,
@@ -596,6 +610,20 @@ class Replanner(OwnerBase):
             ),
             missed_this_week=sum(1 for s in sessions if s.missed and s.first_delivered_at >= since),
         )
+        # ADR 0006 parameter 30: only a topic whose last session has closed
+        # can be reinforced; one still being taught is not yet in review.
+        closed_through = max(
+            (s.session_index for s in sessions if s.status is not LearningStatus.OPEN), default=0
+        )
+        span_list = [TopicSpan(row["position"], row["scheduled_day"]) for row in topics]
+        taught = {
+            pos
+            for pos in (row["position"] for row in topics)
+            if topic_last_session(pos, span_list, course.estimated_days) <= closed_through
+        }
+        summary = rules.Summary(
+            **{**summary.__dict__, "weak_topics": [t for t in summary.weak_topics if t in taught]}
+        )
         approved = course.approved_at or now
         return {
             "summary": summary,
@@ -603,6 +631,7 @@ class Replanner(OwnerBase):
             "titles": {row["position"]: row["title"] for row in topics},
             "taught_through": max((s.session_index for s in sessions), default=0),
             "closed": len(closed),
+            "today": now.astimezone(self.tz).date(),
             "reviews": reviews,
             "week_index": max((now - approved).days // max(week.days, 1), 1),
         }

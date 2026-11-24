@@ -190,6 +190,67 @@ class TestCase6ProgressStopsTheCadence:
         assert any(p["reason"] == "progress" for p in exits)
 
 
+class TestCase6SameBatchRace:
+    async def test_ready_and_a_due_nudge_in_one_batch_send_no_nudge(
+        self, db, settings, clock, telemetry, worker, model_client, search_adapter
+    ):
+        """NP-AC-13 inside one run: the owner must see the session engine's
+        in-memory progress, not the committed row."""
+        await to_checkin(worker, db, clock, settings, model_client, search_adapter)
+        script_lesson(model_client)
+        script_questions(model_client, 1)
+        clock.set(at(1, 21, 1))
+        await inject(db, clock, "ready")
+        await fire_timers(db, clock)
+        await drive(worker, db, clock, settings=settings)
+        assert telemetry.count(Event.NUDGE_SENT) == 0
+        assert await nudge_rows(db) == []
+
+
+class TestCase7StallsMidQuizAndNewStalls:
+    async def test_a_session_left_mid_quiz_gets_the_same_cadence(
+        self, db, settings, clock, telemetry, worker, model_client, search_adapter
+    ):
+        """NP-AC-4, the user's choice: anchored on the last answer, and the
+        missed flag set by the Phase 3 rule alone."""
+        await to_checkin(worker, db, clock, settings, model_client, search_adapter)
+        script_lesson(model_client)
+        script_questions(model_client, 1)
+        clock.set(at(1, 19, 30))
+        await inject(db, clock, "ready")
+        await drive(worker, db, clock, settings=settings)
+        letter = await db.fetchval(
+            "select answer_key from quiz_questions where format = 'multiple_choice'"
+        )
+        await inject(db, clock, letter)
+        await drive(worker, db, clock, settings=settings)
+        session = await db.fetchrow("select * from learning_sessions")
+        assert session["step"] == "question" and session["missed"] is False
+        timers = await pending_timers(db, kind="nudge")
+        assert len(timers) == 1
+        assert near(timers[0]["due_at"], session["last_progress_at"] + timedelta(hours=2))
+        await fire_at(worker, db, clock, settings, timers[0]["due_at"] + timedelta(seconds=1))
+        sent = [p for n, p in telemetry.events if n == str(Event.NUDGE_SENT)]
+        assert sent[0]["anchor_kind"] == "stalled"
+
+    async def test_progress_on_day_two_starts_a_fresh_cadence(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        """NP-AC-5. No pause at the end of the original day 3."""
+        await to_checkin(worker, db, clock, settings, model_client, search_adapter)
+        await fire_at(worker, db, clock, settings, at(1, 21, 1))
+        await fire_at(worker, db, clock, settings, at(2, 19, 1))
+        script_lesson(model_client)
+        script_questions(model_client, 1)
+        clock.set(at(2, 20))
+        await inject(db, clock, "ready")
+        await drive(worker, db, clock, settings=settings)
+        timers = await pending_timers(db, kind="nudge")
+        assert len(timers) == 1 and timers[0]["payload"]["level"] == 1
+        await fire_at(worker, db, clock, settings, at(4, 0, 1))
+        assert await db.fetchval("select status from courses") == "active"
+
+
 # --------------------------------------------------- case 5, NP-AC-6, NP-AC-7
 
 

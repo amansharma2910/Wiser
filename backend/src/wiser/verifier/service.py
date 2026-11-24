@@ -592,7 +592,7 @@ class Verifier(OwnerBase):
                     },
                 )
             )
-        self._entry(ctx, position, topic, chosen, now=now)
+        self._entry(ctx, position, topic, chosen, key=str(pending.get("created_at")), now=now)
         names = ", ".join(c["title"] or c["url"] for c in chosen)
         self.say(
             ctx,
@@ -658,7 +658,7 @@ class Verifier(OwnerBase):
             },
         )
 
-    def _entry(self, ctx: OwnerContext, position: int, topic: str, chosen, *, now) -> None:
+    def _entry(self, ctx: OwnerContext, position: int, topic: str, chosen, *, key, now) -> None:
         course = ctx.course
         if course is None or not course.markdown_path:
             return
@@ -669,7 +669,11 @@ class Verifier(OwnerBase):
         added = "\n".join(f"- {c['title'] or c['url']}: {c['url']}" for c in chosen)
         body = f"### Read list changed {day}: {topic}\n\n{added}"
         updated = entries.upsert(
-            current, kind="readlist", key=f"{position}-{now:%Y%m%dT%H%M%S}", body=body
+            # Keyed on the offer, so a retried run writes the entry once.
+            current,
+            kind="readlist",
+            key=f"{position}-" + re.sub(r"[^0-9A-Za-z_-]", "", key),
+            body=body,
         )
         if updated != current:
             self._files.write_path(course.markdown_path, updated)

@@ -23,7 +23,7 @@ from wiser.worker.service import Worker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from support.planning import drive, inject, last_outbox_id, outbox_bodies
-from support.sessions import approve_course, fire_timers, pending_timers
+from support.sessions import approve_course, fire_timers, pending_timers, reach_checkin
 
 pytestmark = pytest.mark.integration
 
@@ -61,7 +61,7 @@ async def spans(db) -> dict[int, int]:
     return {row["position"]: row["scheduled_day"] for row in rows}
 
 
-def valid_draft(current: dict[int, int], *, taught_through=5, days=15, reinforce=(1, 2)) -> dict:
+def valid_draft(current: dict[int, int], *, taught_through=5, days=15, reinforce=(1,)) -> dict:
     remaining = {p: d for p, d in current.items() if d > taught_through}
     return {
         "topics": [{"position": p, "scheduled_day": d + 1} for p, d in sorted(remaining.items())],
@@ -106,7 +106,9 @@ class TestCase4WeeklyMessageAndApproval:
         await drive(worker, db, clock, settings=settings)
         after = await db.fetchrow("select * from courses")
         assert after["estimated_days"] == 15
-        assert after["estimated_end_date"] == course["estimated_end_date"] + timedelta(days=1)
+        # Fitted from today: the 10 sessions left finish 10 days from now.
+        assert after["estimated_end_date"] == clock.now().date() + timedelta(days=10)
+        assert after["estimated_end_date"] <= course["first_end_date"] + timedelta(days=3)
         assert after["first_estimated_days"] == 14
         assert after["first_end_date"] == course["first_end_date"]
         assert after["syllabus_version"] > course["syllabus_version"]
@@ -115,7 +117,9 @@ class TestCase4WeeklyMessageAndApproval:
         assert all(moved[p] == d + 1 for p, d in before.items() if d > 5)
         assert all(moved[p] == d for p, d in before.items() if d <= 5)
         boxes = await db.fetch("select topic_position, box from review_state order by 1")
-        assert {(r["topic_position"], r["box"]) for r in boxes} >= {(1, 1), (2, 1)}
+        # Topic 2 is still being taught at session 5, so only topic 1 is
+        # reinforced (ADR 0006 parameter 30).
+        assert (1, 1) in {(r["topic_position"], r["box"]) for r in boxes}
         statuses = await db.fetch(
             "select status from syllabus_versions where session_id = $1 order by version",
             course["session_id"],
@@ -127,7 +131,7 @@ class TestCase4WeeklyMessageAndApproval:
         assert content.count("Re-plan applied") == 1
         approved = [p for n, p in telemetry.events if n == str(Event.REPLAN_APPROVED)]
         assert approved[0]["via"] == "command"
-        assert telemetry.count(Event.TOPIC_REINFORCED) == 2
+        assert telemetry.count(Event.TOPIC_REINFORCED) == 1
 
         # WR-AC-16: a second approval applies nothing more.
         await inject(db, clock, "/approve")
@@ -278,3 +282,71 @@ class TestCase14TheSeedAid:
                 sessions=3,
                 band="wrong",
             )
+
+
+# ------------------------------------------------------------- P4-AC-3
+
+
+class TestEndRequestBeatsTheApprovalGate:
+    async def test_yes_after_endcourse_ends_the_course_with_no_classifier_call(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        await two_weeks_seeded(worker, db, clock, settings, model_client, search_adapter)
+        model_client.script(str(TaskSlot.REPLAN), valid_draft(await spans(db)))
+        await weekly(worker, db, clock, settings)
+        assert await db.fetchval("select status from replan_proposals") == "pending"
+        await inject(db, clock, "/endcourse")
+        await drive(worker, db, clock, settings=settings)
+        await inject(db, clock, "yes")
+        await drive(worker, db, clock, settings=settings)
+        assert await db.fetchval("select status from courses") == "abandoned"
+        assert model_client.calls_for(str(TaskSlot.APPROVAL_INTENT)) == []
+        assert await db.fetchval("select status from replan_proposals") == "lapsed"
+
+
+# ------------------------------------------------------- WR-AC-1, WR-AC-13
+
+
+class TestCase1And9TheClockAndResume:
+    async def test_a_pause_moves_the_weekly_due_date_by_its_length(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        await approve_course(
+            worker, db, clock, settings, model_client, search_adapter, days=14, topics=4
+        )
+        due = await db.fetchval("select next_weekly_at from courses")
+        await inject(db, clock, "/pause")
+        await drive(worker, db, clock, settings=settings)
+        assert await pending_timers(db, kind="replan") == []
+        paused_at = await db.fetchval("select paused_at from courses")
+        clock.advance(seconds=2 * 86400)
+        await inject(db, clock, "/resume")
+        await drive(worker, db, clock, settings=settings)
+        moved = await db.fetchval("select next_weekly_at from courses")
+        assert abs((moved - due) - (clock.now() - paused_at)) < timedelta(minutes=1)
+        assert len(await pending_timers(db, kind="replan", purpose="weekly")) == 1
+
+    async def test_a_resume_from_a_missed_pause_brings_a_proposal(
+        self, db, settings, clock, worker, model_client, search_adapter
+    ):
+        await approve_course(
+            worker, db, clock, settings, model_client, search_adapter, days=14, topics=4
+        )
+        await reach_checkin(worker, db, clock, settings)
+        for _ in range(4):
+            nxt = sorted(t["due_at"] for t in await pending_timers(db, kind="nudge"))[0]
+            clock.set(nxt + timedelta(seconds=1))
+            await fire_timers(db, clock)
+            await drive(worker, db, clock, settings=settings)
+        assert await db.fetchval("select paused_reason from courses") == "missed"
+        model_client.script(
+            str(TaskSlot.REPLAN),
+            # Three days behind: 14 sessions no longer fit, so one is trimmed.
+            valid_draft(await spans(db), taught_through=1, days=13, reinforce=()),
+        )
+        await inject(db, clock, "/resume")
+        await drive(worker, db, clock, settings=settings)
+        assert await db.fetchval("select status from courses") == "active"
+        row = await db.fetchrow("select trigger, status from replan_proposals")
+        assert (row["trigger"], row["status"]) == ("resume", "pending")
+        assert "suggested plan for the days you have left" in (await outbox_bodies(db))[-1]

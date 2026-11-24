@@ -70,7 +70,7 @@ from wiser.models import (
 )
 from wiser.planner.service import PLANNER_TIMER_KIND, Planner
 from wiser.session.service import SessionEngine
-from wiser.session.state import SESSION_TIMER_KIND, is_question, is_ready
+from wiser.session.state import SESSION_TIMER_KIND, is_confirmation, is_question, is_ready
 
 log = get_logger(__name__)
 
@@ -158,6 +158,13 @@ class Handler:
             # a mixed batch answers the user's message in its place rather
             # than after the planning work. ADR 0007 decision 8 writes for the
             # mixed batch rather than against it.
+            if self._sessions is not None and sctx is not None and octx:
+                # Every owner sees the session engine's in-memory course and
+                # session, not the committed rows, so an event later in this
+                # batch reads what an earlier one changed (NP-AC-13).
+                view = await self._sessions.view(sctx)
+                for owner_ctx in octx.values():
+                    owner_ctx.view = view
             owner = await self._route(event, ctx, sctx, octx)
             if owner == "planner" and await self._planner.handle(event, ctx, now=now):
                 continue
@@ -241,6 +248,11 @@ class Handler:
         if verifier is not None and course.pending_request:
             if await verifier.claims_pending(event, octx["verifier"]):
                 return "verifier"
+        # An end-course request is a pending request too (ADR 0017 decision
+        # 3), held in its own column: its confirmation belongs to the session
+        # engine and never reaches a Phase 4 classifier.
+        if course.end_requested_at is not None and is_confirmation(text):
+            return "session"
         # 2. The command table.
         command = _PHASE_FOUR_COMMAND.match(text)
         if command is not None:

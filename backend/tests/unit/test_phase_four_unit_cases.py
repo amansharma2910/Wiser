@@ -197,7 +197,9 @@ def errors_of(p, *, taught_through=5, weak=(2,), first_end=FIRST_END):
         spans=SPANS,
         taught_through=taught_through,
         weak=list(weak),
-        start=START,
+        # On schedule: five sessions closed by the end of day 5.
+        today=START + timedelta(days=4),
+        closed=5,
         active_days=7,
         first_end=first_end,
         max_total_shift_days=3,
@@ -270,3 +272,14 @@ class TestSummaryRules:
         assert rules.average(answers, start=since, end=self.now) == Decimal("0.5")
         assert rules.average(answers, start=since - timedelta(days=7), end=since) == Decimal("1")
         assert rules.average([], start=since, end=self.now) is None
+
+
+class TestFittedEnd:
+    def test_a_reschedule_from_today_absorbs_a_slip(self):
+        """A learner three days behind: day 8 of 14 with 5 sessions done.
+        Re-planned to 13 sessions, the 8 left finish on day 15, within the
+        3-day cap, where the original start-based date could not move."""
+        today = START + timedelta(days=7)
+        end = rules.fitted_end(today, 13 - 5, 7)
+        assert end == START + timedelta(days=15)
+        assert end <= FIRST_END + timedelta(days=3)

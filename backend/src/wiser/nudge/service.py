@@ -21,6 +21,7 @@ the template alone, and the course is never paused for spend by a nudge.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -137,7 +138,7 @@ class Nudger(OwnerBase):
             return "paused"
         if session is None or session.session_index != payload.get("session_index"):
             return "closed"
-        if session.anchor_at.isoformat() != payload.get("anchor_at"):
+        if session.anchor_at != instant(payload.get("anchor_at")):
             return "progress"
         if session.step not in _WAITING:
             return "busy"
@@ -299,7 +300,12 @@ class Nudger(OwnerBase):
                 payload={"course_id": course.id, "reason": "paused"},
             )
         )
-        self._report(ctx, now, "Paused automatically after three days without progress.")
+        self._report(
+            ctx,
+            now,
+            stall_key(session.anchor_at),
+            "Paused automatically after three days without progress.",
+        )
         self.say(
             ctx,
             PAUSE_NOTICE.format(concept=course.concept, session=session.session_index),
@@ -379,7 +385,7 @@ class Nudger(OwnerBase):
             rows = await course_topics(conn, course_id)
         return next((row["title"] for row in rows if row["position"] == position), "")
 
-    def _report(self, ctx: OwnerContext, now: datetime, text: str) -> None:
+    def _report(self, ctx: OwnerContext, now: datetime, key: str, text: str) -> None:
         """Memory-layer M2: a dated line in the reported log for each pause."""
         course = ctx.course
         if course is None or not course.markdown_path:
@@ -391,7 +397,8 @@ class Nudger(OwnerBase):
         updated = entries.upsert(
             current,
             kind="reported",
-            key=f"missed-{now:%Y%m%dT%H%M%S}",
+            # Keyed on the stall, so a retried run writes the line once.
+            key="missed-" + re.sub(r"[^0-9A-Za-z_-]", "", key),
             body=f"- {stamp}: {text}",
             section=entries.REPORTED_HEADING,
         )

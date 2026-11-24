@@ -50,6 +50,9 @@ class OwnerContext:
     course: CourseRecord | None = None
     course_state: dict[str, Any] = field(default_factory=dict)
     scratch: dict[str, Any] = field(default_factory=dict)
+    # The session engine's in-memory (course, session) for this run, set by
+    # the router before each event. Read in preference to committed rows.
+    view: tuple[Any, Any] | None = None
 
 
 class OwnerBase:
@@ -70,6 +73,17 @@ class OwnerBase:
         return OwnerContext(outcome=outcome, deadline=deadline, **kwargs)
 
     async def load(self, ctx: OwnerContext) -> CourseRecord | None:
+        if ctx.view is not None:
+            # The run's current course, with this owner's own changes on top.
+            course = ctx.view[0]
+            if course is not None and ctx.course_state:
+                known = {k: v for k, v in ctx.course_state.items() if hasattr(course, k)}
+                if "status" in known:
+                    known["status"] = CourseStatus(known["status"])
+                course = replace(course, **known)
+            ctx.course = course
+            ctx.loaded = True
+            return course
         if not ctx.loaded:
             async with self._db.acquire() as conn:
                 ctx.course = await live_course(conn)
@@ -80,6 +94,9 @@ class OwnerBase:
         course = await self.load(ctx)
         if course is None:
             return None
+        if ctx.view is not None:
+            session = ctx.view[1]
+            return session if session is not None and session.status.value == "open" else None
         async with self._db.acquire() as conn:
             return await open_learning_session(conn, course.id)
 

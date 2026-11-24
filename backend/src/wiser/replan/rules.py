@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from wiser.planner.state import calendar_days, end_date
+from wiser.planner.state import calendar_days
 
 
 @dataclass(frozen=True)
@@ -72,8 +72,12 @@ def remaining_topics(spans: dict[int, int], taught_through: int) -> dict[int, in
     return {pos: day for pos, day in spans.items() if day > taught_through}
 
 
-def new_end(start: date, study_days: int, active_days: int) -> date:
-    return end_date(start, calendar_days(study_days, active_days))
+def fitted_end(today: date, remaining_sessions: int, active_days: int) -> date:
+    """The end date a re-plan sets: where the remaining sessions finish if
+    they run from today, so a re-plan can absorb a slip. Decided by the user
+    on 2026-11-24, over deriving it from the original start date, which left
+    a learner who had fallen behind just as far behind after any re-plan."""
+    return today + timedelta(days=calendar_days(max(remaining_sessions, 0), active_days))
 
 
 def validate(
@@ -82,7 +86,8 @@ def validate(
     spans: dict[int, int],
     taught_through: int,
     weak: list[int],
-    start: date,
+    today: date,
+    closed: int,
     active_days: int,
     first_end: date,
     max_total_shift_days: int,
@@ -105,9 +110,8 @@ def validate(
         errors.append("end_before_taught_days")
     if not set(proposal.reinforce) <= set(weak):
         errors.append("reinforced_topic_not_weak")
-    if new_end(start, proposal.estimated_days, active_days) > first_end + timedelta(
-        days=max_total_shift_days
-    ):
+    end = fitted_end(today, proposal.estimated_days - closed, active_days)
+    if end > first_end + timedelta(days=max_total_shift_days):
         errors.append("total_shift_exceeded")
     if not proposal.explanation.strip():
         errors.append("no_explanation")
