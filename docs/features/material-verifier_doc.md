@@ -53,6 +53,14 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
   picked. A confirmed one is inserted with `course_id` and `topic_id` under
   the course's planner session, followed by a new approved syllabus version
   and a course file entry.
+- **Research retries** (ADR 0020 decision 1). A search failure while
+  finding alternatives sets a `verifier` timer (purpose
+  `alternatives_retry`) on the research retry schedule, parameter 20 (60,
+  300, then 900 seconds), and the learner is told once that Wiser will try
+  again. The verdict and skip effect are already committed, so a retry only
+  looks for alternatives. It is dropped if the course is no longer active,
+  the item is no longer a skip, or a pending request already stands. When
+  the schedule is used up, the skip stands with no alternative offered.
 - **Spend.** Every call checks the run ceiling first; at it, verification
   answers "unavailable now" and the course is never paused.
 
@@ -77,8 +85,9 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
 ## Interfaces and Contracts
 
 - **Command** `/verify [n] [again]` during a live course. **Continuations**
-  owned `verifier`: `intent` and `grade`. The `verifier` timer kind is routed
-  but nothing sets one yet.
+  owned `verifier`: `intent` and `grade`. **Timer kind** `verifier`, payload
+  `purpose` (`alternatives_retry`), `course_id`, `item_id`, `item_index` and
+  `attempt`.
 - **Columns** on `read_list_items`: `verdict`, `verdict_justification`,
   `core_ideas`, `verdict_model`, `verified_at`, `not_recommended`.
 - **Settings**: `WISER_VERIFIER_ALTERNATIVES` (2),
@@ -86,19 +95,25 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
   `WISER_VERIFIER_MAX_FETCHES` (6).
 - **Telemetry**: `verify_requested`, `verify_confirmation_offered`,
   `source_verified`, `source_unreadable`, `alternatives_offered`,
-  `alternatives_resolved`.
+  `alternatives_resolved`, and the course planner's
+  `research_retry_scheduled` with an extra `owner: verifier` property for a
+  retry. The material-verifier tracking plan does not yet list that event.
 
 ## Deviations From the Plan
 
 - The pasted-link path is deterministic rather than classified: it is
   cheaper and cannot misread.
-- Research retries on the `verifier` timer kind (ADR 0020 decision 1) are
-  not built: a search failure during alternatives is logged and the skip
-  stands with no alternative offered.
+
+## Known Limits
+
+- Alternatives offered by a retry are a message Wiser starts, so they are
+  held in quiet hours. If they are released after the 10 minute pick window
+  (parameter 46), the first reply lapses the offer.
 
 ## Pointers
 
 Start at `Verifier.handle`, then `_grade` and `_offer`. The cases in
 `backend/tests/integration/test_verifier_cases.py` cover the command path,
-skip and pick, plain language and the pending-request clashes; manual tests
+skip and pick, plain language, the pending-request clashes and the research
+retries (`TestResearchRetry`, including a crash inside a retry run); manual tests
 33, 34 and 36 repeat them with the real vendors.

@@ -696,7 +696,10 @@ the S2 commands, the eval gates and their drafted labelled sets (each gate
 command exits 3 on a set nobody has confirmed, unless `--draft` is passed),
 automated tests for the criteria the first pass left untested, and the two
 known limits: plain-language verify while a re-plan proposal is pending,
-and a same-batch missed pause, which the session engine now observes.
+and a same-batch missed pause, which the session engine now observes. The
+verifier's research retries (ADR 0020 decision 1) followed the same day: a
+search failure while finding alternatives sets a `verifier` timer on the
+research retry schedule instead of giving up at once.
 **Still open:** a person must confirm the three labelled sets before the
 gates mean anything, and nothing in Phase 4 has run against the real
 vendors. The Could items were not built.

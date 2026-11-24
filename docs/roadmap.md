@@ -151,15 +151,17 @@ to 0015 and ADR 0006 Part 4.
 The three checkboxes stay unticked until release-mode flips the plans to
 `shipped`. All three plans stay `approved`. Built 2026-11-24 on
 `feat/accountability` (commits 6358a24 to c8eb0b5), against ADRs 0017 to
-0020 and ADR 0006 Part 5. Not pushed.
+0020 and ADR 0006 Part 5. Merged into `main` by fast-forward and pushed,
+with `feat/accountability`, on 2026-11-24. Merging is not shipping: the
+plans stay `approved` until release-mode.
 
 | Item | State |
 | :---- | :---- |
 | nudge-policy, M1 to M14 | All implemented. S1 (`/status` lines) and S2 (`wiser nudge-log`) built in the second pass. C1 not built |
 | weekly-replan v2, M1 to M16 | All implemented. S1 (`/status` lines) and S2 (`wiser replan-preview`) built in the second pass. C1 not built. `wiser dev-seed-progress` is the QA test aid |
-| material-verifier, M1 to M15 | All implemented; M15's `source_set.json` is drafted but unconfirmed. S1 (`/verify <n> again`) and S2 (`wiser verify-source`) built. C1 not built |
+| material-verifier, M1 to M15 | All implemented; M15's `source_set.json` is drafted but unconfirmed. S1 (`/verify <n> again`) and S2 (`wiser verify-source`) built. Research retries on the `verifier` timer (ADR 0020 decision 1) built 2026-11-24, closing the last deviation from an accepted decision. C1 not built |
 | Acceptance criteria NP, WR, MV, P4 (62) | 57 automated after the second pass. Manual only: NP-AC-16 and WR-AC-21 (copy and proposal quality, advisory), and the real runs of the gates WR-AC-10 and MV-AC-13 and of MV-AC-14, whose commands (`approval-eval`, `verify-eval`, `verify-intent-eval`) are built and tested against the fake gateway but need the drafted labelled sets confirmed by a person |
-| Automated tests | 992 passing, up from 878 before Phase 4. The Phase 3 session and learning-edge suites run with every owner wired, as production builds the handler |
+| Automated tests | 996 passing, up from 878 before Phase 4. The Phase 3 session and learning-edge suites run with every owner wired, as production builds the handler |
 | Import contracts | Nine kept, two new for P4-AC-7 |
 | Schema | Migration 0005: two tables, columns on `courses`, `learning_sessions` and `read_list_items`; applies and reverses cleanly |
 | Remaining before ship | A person confirms the three labelled sets, then manual tests 29 to 36 with the real vendors, including the gates in test 35, then release-mode |
@@ -391,7 +393,8 @@ unscheduled.
     implementation.
 15. **Phase 4 (M4, accountability): built 2026-11-24; manual tests 29 to 36 and release are next.**
     **Built** on `feat/accountability` in commits 6358a24, 5bbf700, e21a99f,
-    1d7d9c0 and c8eb0b5 (see Implementation state of Phase 4). Not pushed.
+    1d7d9c0 and c8eb0b5 (see Implementation state of Phase 4). Merged into
+    `main` and pushed on 2026-11-24.
     **What is open, in order:**
     - A person confirms the drafted labelled sets in `backend/evals/`
       (`source_set.json`, `approval_set.json`, `verify_intent_set.json`) and
