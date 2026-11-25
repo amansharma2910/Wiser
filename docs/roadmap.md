@@ -484,20 +484,40 @@ unscheduled.
     (items 1 to 8 and 14), so Phase 4 is a fourth layer verified only
     against fakes.
 
-16. **Phase 5 (M5, surfaces): built 2026-11-25; manual tests 37 to 47, the release gates and release are next.**
+16. **Phase 5 (M5, surfaces): built 2026-11-25, every plan item included; manual tests 37 to 50, the release gates and release are next.**
     **Built** on `feat/surfaces` in commits 6186ed2 (schema, parameters,
     vendor settings), ce3195d (voice), b6176a2 (settings record), e9e112a
     (dashboard API), f68b9ca (Composio calendar), a2bc7c6 (front end and
     Caddy), 9ce995e (Octen fallback) and 359f155 (settings confirmation,
-    `wiser octen-search`, the DA-AC-12 guard), documented in 2a65090. 1082
-    tests pass and eleven import contracts hold; migration 0006 round-trips.
-    Not pushed or merged. The plans stay `approved` until release-mode.
-    **Status against the plans:** every Must built in all three plans and in
-    slot-picker v2. Shoulds built: voice S1 and S2, dashboard S2, S4 and S5,
-    search S1. **Not built:** dashboard S1 (health strip) and S3 (next
-    check-in preview), search S2 (per-provider health counter); no Could
-    except dashboard C2 (dark mode). Automated: 18 of 20 VA-AC, 20 of 22
-    DA-AC, 14 of 16 SF-AC, all five P5-AC.
+    `wiser octen-search`, the DA-AC-12 guard), documented in 2a65090. Later
+    the same day, at the user's request that every Phase 5 item be built:
+    96377fa and 8cf1bac (the remaining Should and Could items, migration
+    0007, parameters 60 to 62), 1205e6a (their ADR amendments, criteria
+    DA-AC-23 to 25, SF-AC-17 and 18, SP-AC-17 and 18, manual tests 48 to 50),
+    7412b7e and 6d3a32e (the SF-AC-7 fix,
+    docs/fixes/fix_plan_octen-empty-after-exa-error.md, and the completion
+    figure PRD section 4 asks for), 97cb0f3 and a02c308 (tests for every
+    blocking criterion an audit found untested or partly tested, the
+    dashboard M17 local-development fakes, the startup single-process guard,
+    and a secret scan fix) and 881c0d7. 1204 tests pass and eleven import
+    contracts hold. Not pushed or merged. The plans stay `approved` until
+    release-mode.
+    **Status against the plans:** every Must, Should and Could in the three
+    Phase 5 plans and in slot-picker v2 is built: dashboard S1 (health
+    strip), S3 (next check-in preview) and C1 (course log); search S2
+    (per-provider counter) and C1 (Exa short circuit); slot-picker C1 (least
+    busy day) and C2 (calendars that count as busy). An audit mapped every
+    Must and criterion to code and tests; every blocking criterion now has an
+    automated test except those the plans assign to manual tests (VA-AC-17,
+    VA-AC-18, DA-AC-19, SF-AC-15). Advisory criteria still without an
+    automated test: VA-AC-6 (a lapsed request), VA-AC-16 (a mixed voice and
+    typed batch) and DA-AC-21 (look, manual test 42). The test telemetry now
+    keeps unscrubbed properties, so content-free assertions can fail.
+    **Changed behaviour to know:** SP-AC-7 is scoped to no calendar or
+    parameter 62 off, because C1 can move a check-in to a later, less busy
+    day; SP-AC-11 now allows the list-calendars tool for C2; an Exa error
+    followed by an empty Octen answer now reformulates (SF-AC-7) and, in the
+    verifier, ends as "no alternative found" rather than a timer retry.
     **Implementation notes recorded in the feature docs:** the timezone fold
     runs on a `settings` timer at the local midnight; DA-AC-12's guard checks
     that only the settings record writes the live fields; the link code
@@ -512,9 +532,18 @@ unscheduled.
       learner's user created, the code email template), a Composio account
       with a Google Calendar auth config, an Octen key, and a host with a
       domain for the dashboard.
-    - Manual tests 37 to 47, starting test 44 Part A on day one for the
+    - Manual tests 37 to 50, starting test 44 Part A on day one for the
       8-day Composio gate, with the Phase 1 to 4 prerequisites still open
       (items 1 to 8, 14 and 15).
+    - The user reviews ADR 0006 parameters 60 to 62 (short circuit after 3
+      Exa errors for 10 minutes; least busy day on), chosen during
+      implementation as recommended defaults.
+    - Interview-mode corrects two PRD passages the approved plans overtook:
+      Octen for content extraction (PRD 6.1 and 9.1; a Won't in the
+      search-fallback plan) and voice as a fourth quiz format (PRD 5.3 and
+      8.1; built as a way of answering the existing formats). Also open
+      against the PRD, outside every Phase 5 plan: separate source grades
+      (PRD 5.4) and whether the learner responded to a nudge (PRD 7.2).
     - Release-mode for the three plans and slot-picker v2.
     Planned on branch `feat/surfaces`, cut from `main` after the Phase 4
     merge. Three plans, in PRD order:
@@ -623,6 +652,15 @@ unscheduled.
 | 0024 | Octen as a search fallback inside the researcher's search step, every provider call counted, Octen hits judged by the model with the shared judgement cap raised to 30, one verifier call reserved for Octen, a `provider` column, direct fetch shared by both adapters, and a search auth alert. | accepted | search-fallback |
 
 ## Changelog
+
+- 2026-11-25: Every remaining Phase 5 plan item built, at the user's
+  request: the dashboard's health strip, settings preview, course log and
+  completion figure; the search counter and Exa short circuit; the slot
+  picker's least busy day and calendar choice; and the dashboard's local
+  development fakes (M17). An audit against the four plans found one blocking
+  criterion failing (SF-AC-7, fixed) and blocking criteria without full
+  tests, now covered. 1204 tests pass. ADR 0006 parameters 60 to 62 await the
+  user's review.
 
 - 2026-11-25: Phase 5 built on `feat/surfaces`: voice answers, the settings
   record and settings owner, the dashboard API and front end with Supabase
