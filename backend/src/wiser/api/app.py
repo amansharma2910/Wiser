@@ -55,6 +55,7 @@ def create_app(
     alerter: Alerter | None = None,
     gateway: ModelGateway | None = None,
     lifespan_hook: Any = None,
+    dashboard: APIRouter | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -204,4 +205,7 @@ def create_app(
         return JSONResponse(content=body)
 
     app.include_router(router)
+    if dashboard is not None:
+        # ADR 0022 decision 2. Its own prefix, never on the webhook path.
+        app.include_router(dashboard)
     return app

@@ -57,7 +57,6 @@ from wiser.repository import (
     review_states,
 )
 from wiser.session import entries
-from wiser.session.state import TopicSpan, topic_last_session
 from wiser.telemetry.base import Event, Telemetry
 
 log = get_logger(__name__)
@@ -641,27 +640,19 @@ class Replanner(OwnerBase):
             planned_overall=course.estimated_days,
             average_this_week=rules.average(graded, start=since, end=now + timedelta(seconds=1)),
             average_last_week=rules.average(graded, start=since - week, end=since),
-            weak_topics=rules.weak_topics(
-                graded,
-                {r.topic_position for r in reviews if r.box == 1 and r.due_date is not None},
-                since=since,
+            weak_topics=rules.current_weak_topics(
+                answer_rows=answers,
+                review_rows=reviews,
+                topic_rows=topics,
+                sessions=sessions,
+                estimated_days=course.estimated_days,
+                now=now,
+                interval_days=self._settings.replan_interval_days,
             ),
             missed_this_week=sum(1 for s in sessions if s.missed and s.first_delivered_at >= since),
         )
-        # ADR 0006 parameter 30: only a topic whose last session has closed
-        # can be reinforced; one still being taught is not yet in review.
-        closed_through = max(
-            (s.session_index for s in sessions if s.status is not LearningStatus.OPEN), default=0
-        )
-        span_list = [TopicSpan(row["position"], row["scheduled_day"]) for row in topics]
-        taught = {
-            pos
-            for pos in (row["position"] for row in topics)
-            if topic_last_session(pos, span_list, course.estimated_days) <= closed_through
-        }
-        summary = rules.Summary(
-            **{**summary.__dict__, "weak_topics": [t for t in summary.weak_topics if t in taught]}
-        )
+        # ADR 0006 parameter 30 (only taught topics count) is applied inside
+        # current_weak_topics, which the dashboard shares (ADR 0022).
         approved = course.approved_at or now
         return {
             "summary": summary,

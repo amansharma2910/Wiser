@@ -11,6 +11,7 @@ import itertools
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from wiser.planner.state import calendar_days
 
@@ -33,6 +34,45 @@ class Summary:
     average_last_week: Decimal | None
     weak_topics: list[int]
     missed_this_week: int
+
+
+def current_weak_topics(
+    *,
+    answer_rows: list[Any],
+    review_rows: list[Any],
+    topic_rows: list[Any],
+    sessions: list[Any],
+    estimated_days: int,
+    now: datetime,
+    interval_days: int,
+) -> list[int]:
+    """The weak topics as of now, from rows already read.
+
+    ADR 0022 decision 10: the weekly summary and the dashboard's mastery view
+    both call this, so the two can never name different weak topics. Only a
+    topic whose last session has closed counts (ADR 0006 parameter 30).
+    """
+    from wiser.models import LearningStatus
+    from wiser.session.state import TopicSpan, topic_last_session
+
+    since = now - timedelta(days=interval_days)
+    graded = [
+        Answer(r["topic_position"], r["band"], Decimal(r["score"]), r["graded_at"])
+        for r in answer_rows
+        if r["graded_at"] is not None
+    ]
+    first_box = {r.topic_position for r in review_rows if r.box == 1 and r.due_date is not None}
+    weak = weak_topics(graded, first_box, since=since)
+    closed_through = max(
+        (s.session_index for s in sessions if s.status is not LearningStatus.OPEN), default=0
+    )
+    spans = [TopicSpan(row["position"], row["scheduled_day"]) for row in topic_rows]
+    taught = {
+        span.position
+        for span in spans
+        if topic_last_session(span.position, spans, estimated_days) <= closed_through
+    }
+    return [topic for topic in weak if topic in taught]
 
 
 def weak_topics(answers: list[Answer], first_box: set[int], *, since: datetime) -> list[int]:

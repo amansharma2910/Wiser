@@ -18,6 +18,7 @@ import contextlib
 import uvicorn
 
 from wiser.api.app import create_app
+from wiser.api.dashboard import build_dashboard_router
 from wiser.api.watchdog import Watchdog
 from wiser.config import TransportMode
 from wiser.factories import build_channel
@@ -62,6 +63,9 @@ async def main(runtime: Runtime) -> None:
         adapter=adapter,
         watchdog=watchdog,
         alerter=runtime.alerter,
+        dashboard=build_dashboard_router(
+            settings, db=runtime.db, clock=runtime.clock, telemetry=runtime.telemetry
+        ),
     )
     config = uvicorn.Config(
         app, host=settings.api_host, port=settings.api_port, log_config=None, access_log=False
