@@ -106,11 +106,81 @@ async def cmd_voice_eval(args: argparse.Namespace) -> int:
     return 0 if clear_ok >= CLEAR_GATE and muddled_rejected >= MUDDLED_GATE else 1
 
 
+async def cmd_octen_search(args: argparse.Namespace) -> int:
+    """Search-fallback S1 and SF-AC-16. One query against Octen alone, each
+    hit retrieved by the direct fetch and given the same relevance judgement a
+    planning pass would, on a throwaway spend scope."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from wiser.factories import build_fallback_search, build_model_client
+    from wiser.gateway.service import ModelGateway
+    from wiser.research.base import SearchError as _SearchError
+    from wiser.research.service import Researcher
+    from wiser.runtime import build_runtime
+
+    if not get_settings().octen_api_key:
+        print("No Octen key configured (WISER_OCTEN_API_KEY).")
+        return 2
+    runtime = await build_runtime(planner=False)
+    octen = build_fallback_search(runtime.settings)
+    assert octen is not None  # noqa: S101  the key was checked above
+    gateway = ModelGateway(
+        build_model_client(runtime.settings),
+        db=runtime.db,
+        settings=runtime.settings,
+        clock=runtime.clock,
+        telemetry=runtime.telemetry,
+    )
+    researcher = Researcher(
+        octen,
+        gateway=gateway,
+        settings=runtime.settings,
+        clock=runtime.clock,
+        telemetry=runtime.telemetry,
+    )
+    scope = f"octen-search-{datetime.now(UTC):%Y%m%d%H%M%S}"
+    try:
+        hits = await octen.search(args.query, limit=runtime.settings.search_results_per_query)
+        for index, hit in enumerate(hits, start=1):
+            page = (await octen.contents([hit.url])).get(hit.url)
+            if page is None or not page.text.strip():
+                print(f"{index}. {hit.url}: could not be retrieved")
+                continue
+            verdict = await researcher.judge_extract(
+                page.text[: runtime.settings.extract_max_chars],
+                topic_title=args.query,
+                level="intermediate",
+                budget_scope=scope,
+                ceiling=Decimal(str(args.ceiling)),
+            )
+            if verdict is None:
+                print(f"{index}. {hit.url}: the judgement failed")
+                continue
+            mark = "accept" if verdict.relevant else "reject"
+            print(f"{index}. {hit.url}: {mark}. {verdict.reason}")
+    except _SearchError as exc:
+        print(f"Octen search failed: {type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        await octen.close()
+        await gateway.close()
+        await runtime.aclose()
+    return 0
+
+
 def register(sub) -> dict:
     transcribe = sub.add_parser("transcribe", help="transcribe one local recording (voice S2)")
     transcribe.add_argument("file")
     voice = sub.add_parser("voice-eval", help="the voice threshold calibration gate (VA-AC-17)")
     voice.add_argument("directory", help="the folder holding the labelled recordings")
     voice.add_argument("--labels", default=None, help=f"defaults to {VOICE_LABELS}")
-    # Neither needs the database, so both run without a runtime.
-    return {"transcribe": cmd_transcribe, "voice-eval": cmd_voice_eval}
+    octen = sub.add_parser("octen-search", help="one query against Octen, judged (search S1)")
+    octen.add_argument("query")
+    octen.add_argument("--ceiling", type=float, default=0.25, help="USD cap for one run")
+    # The voice commands need no database; octen-search builds its own.
+    return {
+        "transcribe": cmd_transcribe,
+        "voice-eval": cmd_voice_eval,
+        "octen-search": cmd_octen_search,
+    }

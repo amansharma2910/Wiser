@@ -659,6 +659,31 @@ class Researcher:
             return _UNRETRIEVABLE
         return content
 
+    async def judge_extract(
+        self,
+        extract: str,
+        *,
+        topic_title: str,
+        level: str,
+        budget_scope: str,
+        ceiling: Decimal | None,
+    ) -> RelevanceJudgement | None:
+        """Search-fallback S1's probe: the same judgement a candidate gets,
+        outside a planning pass. Never used on the planning path."""
+        return await self._judge(
+            extract,
+            course_id=budget_scope,
+            topic_index=0,
+            score_relative=None,
+            topic_title=topic_title,
+            level=level,
+            budget_scope=budget_scope,
+            usage=ResearchUsage(),
+            ceiling=ceiling,
+            deadline=None,
+            provider="octen",
+        )
+
     async def _judge(
         self,
         extract: str,

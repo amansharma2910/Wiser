@@ -272,6 +272,17 @@ class SettingsOwner:
                 latency_ms = int((now - datetime.fromisoformat(submitted)).total_seconds() * 1000)
             except ValueError:
                 latency_ms = None
+        if fields and self._settings.telegram_allowlist:
+            # Dashboard S5. Not a reply to a Telegram message, so quiet hours
+            # hold it like any other message Wiser starts (ADR 0014).
+            outcome.messages.append(
+                OutboundMessage(
+                    target=str(self._settings.telegram_allowlist[0]),
+                    body=settings_confirmation(fields, timezone_deferred=timezone_deferred),
+                    reason=MessageReason.REPLY,
+                    idempotency_key=f"settings-confirm-{event.id}",
+                )
+            )
         self._telemetry.emit(
             Event.SETTINGS_CHANGE_APPLIED,
             {
@@ -363,6 +374,23 @@ class SettingsOwner:
             )
         )
         self._telemetry.emit(Event.TELEGRAM_LINK_REQUESTED, {})
+
+
+_FIELD_NAMES = {
+    "timezone": "timezone",
+    "quiet_hours_start": "quiet hours",
+    "quiet_hours_end": "quiet hours",
+    "checkin_window_start": "check-in window",
+    "checkin_window_end": "check-in window",
+    "checkin_fixed_slot": "fixed check-in time",
+}
+
+
+def settings_confirmation(fields: list[str], *, timezone_deferred: bool) -> str:
+    names = sorted({_FIELD_NAMES[f] for f in fields if f in _FIELD_NAMES})
+    changed = ", ".join(names) if names else "settings"
+    tail = " The new timezone applies from tomorrow." if timezone_deferred else ""
+    return f"Your Wiser settings were updated from the dashboard: {changed}.{tail}"
 
 
 def _row_from(row: dict[str, Any]) -> dict[str, Any]:

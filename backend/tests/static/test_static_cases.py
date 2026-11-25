@@ -694,3 +694,30 @@ def test_the_fallback_search_vendor_stays_behind_its_port():
         ROOT / "src" / "wiser" / "verifier" / "service.py",
     ):
         assert "OctenAdapter" not in path.read_text(), path
+
+
+def test_only_the_settings_record_writes_the_live_settings():
+    """DA-AC-12, as ADR 0022 decision 2 built it: the holder writes the
+    settings record's values into the one shared Settings object, so every
+    reader sees them. No other module assigns those fields or reads them
+    from the process environment."""
+    import re
+
+    fields = (
+        "timezone",
+        "quiet_hours_start",
+        "quiet_hours_end",
+        "checkin_window_start",
+        "checkin_window_end",
+        "checkin_fixed_slot",
+    )
+    assignment = re.compile(r"\bsettings\.(" + "|".join(fields) + r")\s*=[^=]")
+    environ = re.compile(r"os\.environ.*WISER_(TIMEZONE|QUIET_HOURS_(START|END)|CHECKIN_)")
+    for path in (ROOT / "src" / "wiser").rglob("*.py"):
+        if path.name in {"settings_record.py", "config.py"}:
+            continue
+        source = path.read_text()
+        assert not assignment.search(source), f"{path} assigns a live setting"
+        assert not environ.search(source), f"{path} reads a schedule setting from the environment"
+    record = (ROOT / "src" / "wiser" / "settings_record.py").read_text()
+    assert "setattr(self._settings, name" in record

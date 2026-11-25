@@ -286,3 +286,20 @@ class TestCase7LinkCode:
             row["code_expires_at"] == clock.now() + timedelta(minutes=settings.link_code_minutes)
             or row["code_expires_at"] > clock.now()
         )
+
+
+class TestCase20Confirmation:
+    """DA-AC-20 (advisory): one confirmation, held by quiet hours."""
+
+    async def test_a_change_is_confirmed_on_telegram_and_held_at_night(
+        self, worker, db, clock, settings, live
+    ):
+        settings.quiet_hours_start, settings.quiet_hours_end = time(22, 0), time(8, 0)
+        clock.set(datetime(2026, 11, 25, 22, 30, tzinfo=UTC))
+        after = await last_outbox_id(db)
+        await submit(db, clock, action="change", values={"checkin_fixed_slot": "20:00"})
+        await drive(worker, db, clock, settings=settings)
+        rows = await db.fetch("select body, held_for_quiet_hours from outbox where id > $1", after)
+        assert len(rows) == 1
+        assert "fixed check-in time" in rows[0]["body"]
+        assert rows[0]["held_for_quiet_hours"] is True
