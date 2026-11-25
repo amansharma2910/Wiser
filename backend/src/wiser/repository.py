@@ -66,6 +66,7 @@ _EVENT_COLUMN_NAMES = (
     "sender_id",
     "text",
     "voice_file_id",
+    "voice_duration_secs",
     "payload",
     "status",
     "attempts",
@@ -98,6 +99,9 @@ def _as_event(row: asyncpg.Record) -> EventRecord:
         correlation_id=row["correlation_id"],
         created_at=row["created_at"],
         previous_run=row["previous_run"] if "previous_run" in row.keys() else None,
+        voice_duration_secs=row["voice_duration_secs"]
+        if "voice_duration_secs" in row.keys()
+        else None,
     )
 
 
@@ -122,9 +126,9 @@ async def insert_telegram_event(
         """
         insert into events (
             source, kind, update_id, chat_id, sender_id, text, voice_file_id, payload,
-            status, attempts, correlation_id, created_at, available_at
+            status, attempts, correlation_id, created_at, available_at, voice_duration_secs
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $11)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, $11, $11, $12)
         on conflict (update_id) where update_id is not null do nothing
         returning id
         """,
@@ -139,6 +143,7 @@ async def insert_telegram_event(
         EventStatus.PENDING.value,
         correlation_id,
         now,
+        update.voice_duration_secs,
     )
 
 
@@ -2466,6 +2471,21 @@ async def _write_add_alternative(conn, payload: dict[str, Any], *, now: datetime
     )
 
 
+async def _write_save_transcript(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """ADR 0021 decision 7. The transcript, never the audio."""
+    await conn.execute(
+        """
+        update events
+        set transcript = $2, transcript_confidence = $3, transcript_vendor = $4
+        where id = $1
+        """,
+        int(p["event_id"]),
+        p["transcript"],
+        float(p["confidence"]),
+        p["vendor"],
+    )
+
+
 _DOMAIN_WRITERS = {
     DomainOp.SAVE_SESSION: _write_save_session,
     DomainOp.SAVE_SYLLABUS_VERSION: _write_save_syllabus_version,
@@ -2497,6 +2517,7 @@ _DOMAIN_WRITERS = {
     DomainOp.SAVE_VERDICT: _write_save_verdict,
     DomainOp.ADD_ALTERNATIVE: _write_add_alternative,
     DomainOp.SAVE_APPROVED_SYLLABUS_VERSION: _write_save_approved_syllabus_version,
+    DomainOp.SAVE_TRANSCRIPT: _write_save_transcript,
 }
 
 

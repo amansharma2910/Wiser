@@ -38,6 +38,11 @@ class ChannelConflictError(ChannelError):
     """Both transports are active at once. Telegram returns 409 for this."""
 
 
+class VoiceUnavailable(ChannelError):
+    """ADR 0021 decision 1. The voice file can no longer be fetched, usually
+    because its file_id expired. The learner is asked to send it again."""
+
+
 @runtime_checkable
 class ChannelAdapter(Protocol):
     name: str
@@ -68,6 +73,14 @@ class ChannelAdapter(Protocol):
 
     async def identity(self) -> ChannelIdentity:
         """Who we are on this channel. Validates the credential as a side effect."""
+        ...
+
+    async def download_voice(self, file_id: str) -> bytes:
+        """ADR 0021 decision 1. The audio of one voice message.
+
+        Raises VoiceUnavailable when the file is gone, or another ChannelError
+        subclass. The file address can carry a credential and is never logged.
+        """
         ...
 
     async def close(self) -> None: ...

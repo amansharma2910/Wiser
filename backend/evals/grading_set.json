@@ -1,5 +1,5 @@
 {
-  "about": "Quiz-engine QE-AC-12 and PRD section 8.2: 20 free-text answers with human labels, run through the real grader by wiser grade-eval. Labels were written before the grader saw the answers. Drafted 2026-11-21 for review; manual test 17 asks a person to confirm or correct every label before the gate is trusted, and never to change a label to make the number pass.",
+  "about": "Quiz-engine QE-AC-12 and PRD section 8.2: 20 free-text answers with human labels, run through the real grader by wiser grade-eval. Labels were written before the grader saw the answers. Drafted 2026-11-21 for review; manual test 17 asks a person to confirm or correct every label before the gate is trusted, and never to change a label to make the number pass. Phase 5 (voice-answers M15): ten further answers tagged spoken, written in the style of a transcribed voice note (fillers, restarts, run-on sentences), run alone by wiser grade-eval --spoken with a gate of 8 of 10. Drafted 2026-11-25 for review; manual test 40 asks a person to confirm them.",
   "answers": [
     {
       "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
@@ -216,6 +216,124 @@
       "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
       "answer": "I don't remember, something about cookies.",
       "label": "wrong"
+    },
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "um so an advisory lock is like a lock where you the app pick the number and decide what it means, it's not on a table or anything, and Postgres won't take it for you, you have to grab it and let it go yourself, and you'd use it so like only one worker does a job at a time",
+      "label": "correct",
+      "spoken": true
+    },
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "it's a lock that uh the application uses to, to lock things, like when two things happen at once you lock it so they don't clash I think",
+      "label": "partial",
+      "spoken": true
+    },
+    {
+      "question": "Explain in your own words what a Postgres advisory lock is and why an application would use one.",
+      "rubric": [
+        "It is a lock whose meaning the application defines, not tied to a table or row",
+        "Postgres does not take or enforce it automatically; the application must acquire and release it",
+        "It is used to coordinate work between processes, for example so only one worker runs a job"
+      ],
+      "model_answer": "An advisory lock is a lock identified by a key the application chooses. Postgres never takes it on its own; the application acquires and releases it explicitly. It is used to coordinate processes, for example to make sure only one worker runs a job at a time.",
+      "answer": "an advisory lock is the lock Postgres puts on a row when you update it so nobody else can change it at the same time",
+      "label": "wrong",
+      "spoken": true
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "okay so a generator is a function that uses yield instead of return, and the point is it gives you values one at a time, lazily, it pauses and picks up where it left off, so you don't build the whole list in memory like returning a list would",
+      "label": "correct",
+      "spoken": true
+    },
+    {
+      "question": "Explain what a Python generator is and how it differs from returning a list.",
+      "rubric": [
+        "A generator produces values one at a time, lazily, using yield",
+        "It keeps its state between values and resumes where it left off",
+        "Unlike a list it does not hold all values in memory at once"
+      ],
+      "model_answer": "A generator is a function that uses yield to produce values one at a time, pausing and resuming with its state intact. A list is built in full before it is returned, while a generator only computes each value when asked, so it uses little memory.",
+      "answer": "a generator um yields stuff, yeah it uses yield, so it's kind of like returning but more than once I guess",
+      "label": "partial",
+      "spoken": true
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "max-age says how many seconds the response is fresh for, so the browser or a cache can reuse it without asking the server again until that time runs out, like max-age sixty is one minute",
+      "label": "correct",
+      "spoken": true
+    },
+    {
+      "question": "Explain what the HTTP Cache-Control max-age directive does.",
+      "rubric": [
+        "It tells caches how many seconds a response stays fresh",
+        "While fresh, a cache can serve it without contacting the server",
+        "After it expires the cache must revalidate or refetch"
+      ],
+      "model_answer": "max-age sets how many seconds a response is fresh. During that time a cache can serve it without asking the server. Once it is stale, the cache must revalidate with the server or fetch it again.",
+      "answer": "it's the, uh, the thing that tells the browser to cache the page, for some amount of time, I don't remember the units",
+      "label": "partial",
+      "spoken": true
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "each worker would try to take an advisory lock on the job's id before working it, with try lock so it doesn't wait, and if it gets the lock it runs the job, if not it skips to the next one, and it releases the lock when it's done so two workers never do the same job",
+      "label": "correct",
+      "spoken": true
+    },
+    {
+      "question": "Two workers poll the same jobs table. How would you use an advisory lock so each job runs once, and what happens if a worker crashes mid-job?",
+      "rubric": [
+        "Try to take a lock keyed on the job id before running it, and skip the job if the lock is not granted",
+        "A session-level lock is released automatically when the crashed worker's connection closes"
+      ],
+      "model_answer": "Each worker calls pg_try_advisory_lock with the job id and only runs the job if it gets the lock. If a worker crashes, its connection closes and Postgres releases its session-level locks, so another worker can pick the job up.",
+      "answer": "you'd just have both workers check a done column and if it's false they run it, that stops them doing it twice",
+      "label": "wrong",
+      "spoken": true
+    },
+    {
+      "question": "Your site's logo rarely changes but your HTML changes on every deploy. How would you set caching headers for each, and why?",
+      "rubric": [
+        "Give the logo a long max-age, ideally with a versioned or fingerprinted filename",
+        "Give the HTML a short max-age or no-cache so new deploys are seen",
+        "The reason is the trade-off between freshness and load or speed"
+      ],
+      "model_answer": "Serve the logo with a long max-age and a fingerprinted filename so it is cached for a long time and changes get a new URL. Serve the HTML with no-cache or a short max-age so users see a new deploy promptly. Long caching saves load; short caching keeps content fresh.",
+      "answer": "you give the logo a really long max-age, like a year, and put a hash in its filename so when it does change the url changes, but the HTML you give no-cache or a short max-age so every deploy shows up straight away",
+      "label": "correct",
+      "spoken": true
     }
   ]
 }

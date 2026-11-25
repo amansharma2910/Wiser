@@ -100,6 +100,9 @@ class NormalisedUpdate:
     voice_file_id: str | None = None
     sent_at: datetime | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    # ADR 0021 decision 4.1. Telegram reports the length, so a note over the
+    # cap is refused before any download or vendor call.
+    voice_duration_secs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +182,7 @@ class EventRecord:
     created_at: datetime
     # Set when this event was reclaimed from a run that died holding it.
     previous_run: uuid.UUID | None = None
+    voice_duration_secs: int | None = None
 
 
 @dataclass
@@ -238,6 +242,9 @@ class DomainOp(StrEnum):
     SAVE_VERDICT = "save_verdict"
     ADD_ALTERNATIVE = "add_alternative"
     SAVE_APPROVED_SYLLABUS_VERSION = "save_approved_syllabus_version"
+    # Phase 5, ADR 0021 decision 7. The transcript of a voice event, stored
+    # on the event row in the run's transaction. Audio is never written.
+    SAVE_TRANSCRIPT = "save_transcript"
 
 
 @dataclass(frozen=True)

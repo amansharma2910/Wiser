@@ -33,6 +33,11 @@ END_CANCELLED = "Good, the course carries on."
 PREFERENCE_NOTED = "Noted. I will keep that in mind for the lessons and questions."
 NO_MEMORY = "I do not remember anything about you yet."
 UNREADABLE_CHOICE = "Reply with the letter of one option, for example b."
+# ADR 0021 decision 8. A spoken choice that names no single option is not
+# graded and does not use up the one re-ask.
+SPOKEN_CHOICE_UNCLEAR = (
+    "I did not catch which option you meant. Say just the letter again, or type it."
+)
 GRADING_DELAYED = (
     "I could not grade that just now. Your answer is saved, and I will send the feedback "
     "as soon as I can."

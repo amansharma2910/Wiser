@@ -46,6 +46,12 @@ fixed order: a pending request, the command table, state-first session
 routing, the re-plan approval gate, the verify intent gate, and only then
 the session engine. The gates are deterministic; the two classifiers they
 lead to run in their owners' steps and hand back what they do not claim.
+
+**Phase 5 puts a voice stage in front of the router** (ADR 0021). A voice
+message is transcribed before routing and either answered by the stage or
+routed as a copy whose text is the transcript and whose payload is marked
+``spoken``. The re-plan approval gate never takes a spoken event, so a misheard
+word cannot approve a re-plan.
 """
 
 from __future__ import annotations
@@ -72,6 +78,7 @@ from wiser.owner_support import verify_gate
 from wiser.planner.service import PLANNER_TIMER_KIND, Planner
 from wiser.session.service import SessionEngine
 from wiser.session.state import SESSION_TIMER_KIND, is_confirmation, is_ready
+from wiser.speech.stage import VoiceRun
 
 log = get_logger(__name__)
 
@@ -105,9 +112,13 @@ class Handler:
         nudges: Any | None = None,
         replans: Any | None = None,
         verifier: Any | None = None,
+        voice: Any | None = None,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
+        # ADR 0021. None keeps the Phase 1 reply to voice, which is what a
+        # handler built for a CLI command, or with no planner, still gives.
+        self._voice = voice
         # ADR 0017 decision 1. Typed loosely on purpose: the worker names the
         # owners by role and never imports one Phase 4 package from another.
         self._owners: dict[str, Any] = {
@@ -142,6 +153,7 @@ class Handler:
             name: owner.context(outcome, run_id=run_id, correlation_id=correlation_id)
             for name, owner in self._owners.items()
         }
+        voice_run = VoiceRun()
         for event in events:
             # Events are handled in arrival order whichever way they route, so
             # a mixed batch answers the user's message in its place rather
@@ -154,6 +166,24 @@ class Handler:
                 view = await self._sessions.view(sctx)
                 for owner_ctx in octx.values():
                     owner_ctx.view = view
+            if (
+                self._voice is not None
+                and event.kind is EventKind.VOICE
+                and event.source is EventSource.TELEGRAM
+            ):
+                routed = await self._voice.prepare(
+                    event,
+                    outcome=outcome,
+                    planner=self._planner,
+                    pctx=ctx,
+                    sessions=self._sessions,
+                    sctx=sctx,
+                    run=voice_run,
+                    now=now,
+                )
+                if routed is None:
+                    continue
+                event = routed
             owner = await self._route(event, ctx, sctx, octx)
             if owner == "planner" and await self._planner.handle(event, ctx, now=now):
                 continue
@@ -261,10 +291,12 @@ class Handler:
             return "session"
         if step is LearningStep.CHECKIN and is_ready(text):
             return "session"
-        # 4. The re-plan approval gate: never at a waiting check-in.
+        # 4. The re-plan approval gate: never at a waiting check-in, and never
+        # for a spoken message (ADR 0021 decision 5).
         if (
             replans is not None
             and step is not LearningStep.CHECKIN
+            and not _spoken(event)
             and await replans.has_pending(octx["replan"])
         ):
             return "replan"
@@ -352,3 +384,9 @@ def _handle_message(event: EventRecord, outcome: RunOutcome, *, now) -> None:
     outcome.messages.append(
         OutboundMessage(target=target, body=f"Wiser received: {body}", reason=MessageReason.REPLY)
     )
+
+
+def _spoken(event: EventRecord) -> bool:
+    """ADR 0021 decision 5: a transcribed voice message carries this marker."""
+    payload = getattr(event, "payload", None) or {}
+    return bool(payload.get("spoken"))

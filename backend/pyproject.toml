@@ -118,6 +118,7 @@ source_modules = [
     "wiser.nudge",
     "wiser.replan",
     "wiser.verifier",
+    "wiser.speech",
 ]
 forbidden_modules = [
     "wiser.api",
@@ -224,6 +225,27 @@ source_modules = [
     "wiser.verifier",
 ]
 forbidden_modules = ["wiser.memory.mem0"]
+
+# ADR 0021 decision 2 and P5-AC-3: the Phase 5 form of the same rule. The voice
+# stage asks for a speech to text port and is handed one; only a composition
+# root names ElevenLabs.
+[[tool.importlinter.contracts]]
+name = "P5-AC-3: the processing core never imports the speech vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.speech.stage",
+    "wiser.speech.base",
+    "wiser.session",
+    "wiser.planner",
+    "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
+]
+forbidden_modules = ["wiser.speech.elevenlabs"]
 
 # ADR 0017 decision 1. The three Phase 4 owners never import one another, and
 # none imports the session engine's service: each may read its pure rules in

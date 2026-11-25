@@ -24,6 +24,7 @@ from wiser.channels.base import (
     ChannelConflictError,
     ChannelError,
     ChannelTransientError,
+    VoiceUnavailable,
 )
 from wiser.logging import get_logger
 from wiser.models import (
@@ -59,6 +60,9 @@ class TelegramAdapter:
             raise ValueError("a Telegram bot token is required")
         self._token = token
         self._base = f"{api_base.rstrip('/')}/bot{token}"
+        # ADR 0021 decision 1. Holds the token, so it is never logged and no
+        # exception raised from here quotes it.
+        self._file_base = f"{api_base.rstrip('/')}/file/bot{token}"
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=timeout)
 
@@ -115,6 +119,38 @@ class TelegramAdapter:
             raise ChannelError("sendMessage returned no message_id")
         return SendResult(provider_message_id=str(result["message_id"]))
 
+    async def download_voice(self, file_id: str) -> bytes:
+        """ADR 0021 decision 1: getFile, then fetch the file path.
+
+        A refused getFile (an expired or unknown file_id) and a missing file
+        both raise VoiceUnavailable. Errors name the exception class only,
+        because the file address carries the bot token.
+        """
+        try:
+            result = await self._call("getFile", {"file_id": file_id})
+        except (ChannelTransientError, ChannelAuthError):
+            raise
+        except ChannelError as exc:
+            raise VoiceUnavailable("the voice file is no longer available") from exc
+        path = result.get("file_path") if isinstance(result, dict) else None
+        if not isinstance(path, str) or not path:
+            raise VoiceUnavailable("the voice file has no path")
+        try:
+            response = await self._client.get(f"{self._file_base}/{path}")
+        except httpx.TimeoutException:
+            # from None: the chained httpx error would quote the URL, token
+            # and all, in any traceback that reached a log.
+            raise ChannelTransientError("voice download timed out") from None
+        except httpx.HTTPError as exc:
+            raise ChannelTransientError(f"voice download failed: {type(exc).__name__}") from None
+        if response.status_code in (400, 404):
+            raise VoiceUnavailable("the voice file is no longer available")
+        if response.status_code == 429 or 500 <= response.status_code < 600:
+            raise ChannelTransientError(f"voice download returned {response.status_code}")
+        if response.status_code >= 400:
+            raise ChannelError(f"voice download returned {response.status_code}")
+        return response.content
+
     # -------------------------------------------------------------- inbound
 
     def normalise(self, raw: dict[str, Any]) -> NormalisedUpdate | None:
@@ -151,13 +187,17 @@ class TelegramAdapter:
         kind = EventKind.UNSUPPORTED
         text: str | None = None
         voice_file_id: str | None = None
+        voice_duration: int | None = None
         if isinstance(message.get("text"), str):
             kind = EventKind.TEXT
             text = message["text"]
         elif isinstance(message.get("voice"), dict):
-            # S1. The file_id is persisted now and transcribed in Phase 5.
+            # S1. The file_id is persisted at ingest and transcribed by the
+            # worker's voice stage (ADR 0021).
             kind = EventKind.VOICE
             voice_file_id = message["voice"].get("file_id")
+            duration = message["voice"].get("duration")
+            voice_duration = duration if isinstance(duration, int) else None
 
         return NormalisedUpdate(
             update_id=update_id,
@@ -168,6 +208,7 @@ class TelegramAdapter:
             voice_file_id=voice_file_id,
             sent_at=sent_at,
             raw=raw,
+            voice_duration_secs=voice_duration,
         )
 
     async def fetch_updates(self, *, offset: int | None, timeout: int) -> list[NormalisedUpdate]:

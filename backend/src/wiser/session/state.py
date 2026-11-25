@@ -235,6 +235,37 @@ def due_reviews(states: list[ReviewState], today: date, *, cap: int) -> tuple[li
 _LETTER = re.compile(r"^\s*\(?([a-f])\)?[.)]?\s*$", re.IGNORECASE)
 
 
+# ADR 0021 decision 8. How a spoken option letter tends to come back from
+# speech to text, mapped to the letter. English only, and heuristic by nature.
+_SPOKEN_LETTERS = {
+    "a": "a", "ay": "a", "eh": "a", "hey": "a",
+    "b": "b", "be": "b", "bee": "b",
+    "c": "c", "see": "c", "sea": "c", "si": "c",
+    "d": "d", "dee": "d", "the": "d",
+    "e": "e", "ee": "e",
+    "f": "f", "ef": "f", "eff": "f",
+}  # fmt: skip
+_SPOKEN_PREFIX = re.compile(
+    r"^(?:(?:i\s+think\s+)?(?:it'?s|it\s+is|the\s+answer\s+is|answer|option|letter)\s+)+",
+    re.IGNORECASE,
+)
+
+
+def normalise_spoken_choice(transcript: str) -> str:
+    """ADR 0021 decision 8. "option B.", "It's B." and "bee" become "b".
+
+    Lowercased, punctuation stripped, a leading "option", "answer" or "it's"
+    removed, and a spoken letter name mapped to its letter. Anything that is
+    not then a single letter is returned cleaned but unmapped, so the existing
+    reader can still match an option's full text, and a reply such as "B or
+    C" stays ambiguous.
+    """
+    cleaned = re.sub(r"[^\w\s']", " ", transcript.lower())
+    cleaned = " ".join(cleaned.split())
+    cleaned = _SPOKEN_PREFIX.sub("", cleaned).strip()
+    return _SPOKEN_LETTERS.get(cleaned, cleaned)
+
+
 def grade_choice(answer: str, options: list[str], answer_key: str) -> GradeBand | None:
     """QE-AC-4. Multiple choice is graded by rule, with no model call.
 

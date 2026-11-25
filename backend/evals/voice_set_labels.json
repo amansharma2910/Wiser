@@ -1,0 +1,5 @@
+{
+  "about": "Voice-answers M16 and VA-AC-17: labels for the twenty real recordings run by wiser voice-eval. Record ten clear spoken answers and ten deliberately muddled ones (mumbled, whispered, with music behind, or far from the phone) on the phone used for Telegram, keep the audio outside the repository, and list each file name here with its label before running anything against it. Then set confirmed to true. Never relabel or re-record to make a number pass (manual test 40).",
+  "confirmed": false,
+  "files": {}
+}

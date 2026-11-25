@@ -27,12 +27,14 @@ from wiser.db import Database
 from wiser.factories import (
     build_alert_sender,
     build_calendar_adapter,
+    build_channel,
     build_clock,
     build_database,
     build_memory_adapter,
     build_phase_four,
     build_planner,
     build_session_engine,
+    build_speech,
     build_telemetry,
 )
 from wiser.faults import warn_if_configured
@@ -42,6 +44,8 @@ from wiser.memory.base import MemoryAdapter
 from wiser.planner.service import Planner
 from wiser.research.base import SearchAdapter
 from wiser.session.service import SessionEngine
+from wiser.speech.base import SpeechToText
+from wiser.speech.stage import VoiceStage
 from wiser.telemetry.base import Telemetry
 
 log = get_logger(__name__)
@@ -69,12 +73,27 @@ class Runtime:
     nudges: Any = None
     replans: Any = None
     verifier: Any = None
+    # Phase 5, ADR 0021. The voice stage downloads through its own channel
+    # adapter, since the worker otherwise never talks to the channel.
+    speech: SpeechToText | None = None
+    voice_channel: Any = None
+    voice: VoiceStage | None = None
 
     def owners(self) -> dict[str, Any]:
-        """Keyword arguments for ``Handler``: the Phase 4 owners."""
-        return {"nudges": self.nudges, "replans": self.replans, "verifier": self.verifier}
+        """Keyword arguments for ``Handler``: the Phase 4 owners and the
+        Phase 5 voice stage."""
+        return {
+            "nudges": self.nudges,
+            "replans": self.replans,
+            "verifier": self.verifier,
+            "voice": self.voice,
+        }
 
     async def aclose(self) -> None:
+        if self.speech is not None:
+            await self.speech.close()
+        if self.voice_channel is not None:
+            await self.voice_channel.close()
         if self.calendar is not None:
             await self.calendar.close()
         if self.memory is not None:
@@ -151,6 +170,18 @@ async def build_runtime(
             planner=runtime.planner,
             sessions=runtime.sessions,
             search=runtime.search,
+        )
+        runtime.speech = build_speech(settings)
+        runtime.voice_channel = build_channel(settings)
+        runtime.voice = VoiceStage(
+            settings=settings,
+            db=db,
+            channel=runtime.voice_channel,
+            speech=runtime.speech,
+            gateway=runtime.gateway,
+            telemetry=telemetry,
+            clock=clock,
+            alerter=alerter,
         )
     return runtime
 

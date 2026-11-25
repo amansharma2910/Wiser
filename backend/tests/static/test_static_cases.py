@@ -492,7 +492,11 @@ def test_the_grading_set_is_shaped_for_the_gate():
     from collections import Counter
 
     data = json.loads((ROOT / "evals" / "grading_set.json").read_text())
-    answers = data["answers"]
+    # Phase 5 adds ten spoken items (voice-answers M15), gated separately.
+    spoken = [a for a in data["answers"] if a.get("spoken")]
+    answers = [a for a in data["answers"] if not a.get("spoken")]
+    assert len(spoken) == 10
+    assert set(Counter(a["label"] for a in spoken)) == {"correct", "partial", "wrong"}
     assert len(answers) == 20
     assert Counter(a["label"] for a in answers) == {"correct": 7, "partial": 7, "wrong": 6}
     assert len({a["question"] for a in answers}) >= 3
@@ -629,3 +633,18 @@ def test_the_phase_five_scrub_list_covers_speech_and_credentials():
     from wiser.telemetry.base import FORBIDDEN_PROPERTIES
 
     assert {"transcript", "audio", "file_id", "token", "code", "link_code"} <= FORBIDDEN_PROPERTIES
+
+
+def test_the_speech_vendor_stays_behind_its_port():
+    """P5-AC-3 and ADR 0021 decision 2, by the tool and by reading the source."""
+    lint_imports = Path(sys.executable).parent / "lint-imports"
+    result = subprocess.run(
+        [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert "P5-AC-3: the processing core never imports the speech vendor KEPT" in result.stdout
+    for path in (
+        ROOT / "src" / "wiser" / "speech" / "stage.py",
+        ROOT / "src" / "wiser" / "worker" / "handler.py",
+        ROOT / "src" / "wiser" / "session" / "service.py",
+    ):
+        assert "ElevenLabsSpeechToText" not in path.read_text(), path

@@ -107,6 +107,7 @@ from wiser.session.state import (
     local_date,
     missed,
     next_box,
+    normalise_spoken_choice,
     parse_command,
     projected_end,
     redact_secrets,
@@ -151,6 +152,8 @@ class SessionContext:
     drain_armed: bool = False
     pending_answer: dict[str, Any] | None = None
     alert_reconnect: bool = False
+    # ADR 0021. True while the event in hand is a transcribed voice message.
+    spoken: bool = False
 
 
 class SessionEngine:
@@ -562,6 +565,7 @@ class SessionEngine:
     async def _handle_message(
         self, event: EventRecord, ctx: SessionContext, *, now: datetime
     ) -> None:
+        ctx.spoken = bool(event.payload.get("spoken"))
         await self._handle_text(ctx, (event.text or "").strip(), event.created_at or now, now=now)
 
     async def _handle_text(
@@ -841,8 +845,19 @@ class SessionEngine:
         if question is None:
             return
         await self._progress(ctx, now=now)
+        if ctx.spoken:
+            spoken = session.data.setdefault("spoken_questions", [])
+            if question.id not in spoken:
+                spoken.append(question.id)
         if question.format is QuestionFormat.MULTIPLE_CHOICE:
-            band = grade_choice(text, question.options or [], question.answer_key)
+            choice = normalise_spoken_choice(text) if ctx.spoken else text
+            band = grade_choice(choice, question.options or [], question.answer_key)
+            if band is None and ctx.spoken:
+                # ADR 0021 decision 8: ambiguous speech is low confidence, not
+                # a wrong answer, and the one re-ask is kept for typed replies.
+                self._touch(ctx)
+                self._reply(ctx, say.SPOKEN_CHOICE_UNCLEAR, inbound_at)
+                return
             if band is None and session.data.get("reasked") != position:
                 # Quiz-engine M5: re-asked once, then graded wrong by rule.
                 session.data["reasked"] = position
@@ -929,6 +944,7 @@ class SessionEngine:
                     "course_id": course.id,
                     "session_index": session.session_index,
                     "messages_joined": 1,
+                    "modality": "spoken" if ctx.spoken else "typed",
                 },
             )
 
@@ -1026,6 +1042,9 @@ class SessionEngine:
                 "study_week": study_week,
                 "via": via,
                 "grading_latency_s": latency_s,
+                "modality": "spoken"
+                if question.id in session.data.get("spoken_questions", [])
+                else "typed",
             },
         )
         scores = session.data.setdefault("scores", {})

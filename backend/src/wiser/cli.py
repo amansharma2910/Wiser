@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from wiser.calendar.tokens import TokenCipher
 from wiser.cli_accountability import register as register_accountability
 from wiser.cli_learning import register as register_learning
+from wiser.cli_surfaces import register as register_surfaces
 from wiser.factories import build_channel
 from wiser.gateway.fake import FakeModelClient
 from wiser.ingest import Ingestor
@@ -581,6 +582,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _LEARNING_COMMANDS.update(register_learning(sub))
     _LEARNING_COMMANDS.update(register_accountability(sub))
+    _ASYNC_COMMANDS.update(register_surfaces(sub))
     return parser
 
 

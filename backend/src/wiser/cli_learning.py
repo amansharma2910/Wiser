@@ -50,6 +50,9 @@ from wiser.worker.service import Worker
 
 GRADING_SET = Path(__file__).resolve().parents[2] / "evals" / "grading_set.json"
 AGREEMENT_GATE = 17
+# Voice-answers M15 and VA-AC-18: the ten spoken items, gate 8 of 10, the
+# Phase 4 small-sample deviation from the PRD's 85 percent.
+SPOKEN_AGREEMENT_GATE = 8
 
 
 async def cmd_connect_calendar(args: argparse.Namespace, runtime) -> int:
@@ -155,7 +158,13 @@ async def cmd_grade_eval(args: argparse.Namespace, runtime) -> int:
     """QE-AC-12 and PRD section 8.2. The hand-labelled set through the real
     grader, with agreement by band. Exits 1 below the gate."""
     path = Path(args.set) if args.set else GRADING_SET
-    items = json.loads(path.read_text(encoding="utf-8"))["answers"]
+    spoken = bool(getattr(args, "spoken", False))
+    items = [
+        item
+        for item in json.loads(path.read_text(encoding="utf-8"))["answers"]
+        if bool(item.get("spoken")) == spoken
+    ]
+    gate = SPOKEN_AGREEMENT_GATE if spoken else AGREEMENT_GATE
     scope = f"grade-eval-{datetime.now(UTC):%Y%m%d%H%M%S}"
     agree = 0
     by_band: dict[str, list[int]] = {band.value: [0, 0] for band in GradeBand}
@@ -182,11 +191,11 @@ async def cmd_grade_eval(args: argparse.Namespace, runtime) -> int:
         print(f"   {result.feedback}")
     async with runtime.db.acquire() as conn:
         cost = await scope_spend(conn, scope)
-    print(f"\nAgreement: {agree} of {len(items)} (gate {AGREEMENT_GATE} of 20)")
+    print(f"\nAgreement: {agree} of {len(items)} (gate {gate} of {len(items)})")
     for band, (hits, total) in by_band.items():
         print(f"  {band}: {hits} of {total}")
     print(f"Cost: {cost} USD")
-    return 0 if agree >= AGREEMENT_GATE else 1
+    return 0 if agree >= gate else 1
 
 
 async def cmd_run_session(args: argparse.Namespace, runtime) -> int:
@@ -291,6 +300,11 @@ def register(sub) -> dict:
     grade = sub.add_parser("grade-eval", help="run the labelled grading set through the grader")
     grade.add_argument("--set", default=None, help=f"defaults to {GRADING_SET}")
     grade.add_argument("--ceiling", type=float, default=1.0, help="USD cap for one run")
+    grade.add_argument(
+        "--spoken",
+        action="store_true",
+        help="run only the items tagged spoken, against the voice gate (VA-AC-18)",
+    )
     run = sub.add_parser("run-session", help="run the next session at the terminal")
     run.add_argument("--max-cycles", type=int, default=200)
     seed = sub.add_parser(

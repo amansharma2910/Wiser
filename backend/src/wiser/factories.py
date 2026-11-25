@@ -52,6 +52,8 @@ from wiser.research.service import Researcher
 from wiser.session.memory import LearnerMemory
 from wiser.session.service import SessionEngine
 from wiser.session.slots import SlotPicker
+from wiser.speech.base import SpeechToText
+from wiser.speech.elevenlabs import ElevenLabsSpeechToText
 from wiser.telemetry.base import NullTelemetry, Telemetry
 from wiser.telemetry.posthog import PostHogTelemetry
 from wiser.verifier.service import Verifier
@@ -210,6 +212,25 @@ def build_calendar_adapter(settings: Settings) -> CalendarAdapter | None:
     if settings.google_client_id and settings.google_client_secret:
         return GoogleCalendarAdapter(settings)
     log.info("no Google OAuth client configured; check-ins use the fixed slot")
+    return None
+
+
+# --------------------------------------------------------------- Phase 5
+
+
+def build_speech(settings: Settings) -> SpeechToText | None:
+    """ADR 0021 decision 10 and P5-AC-5. Voice is optional: with no key the
+    process starts, logs one warning, and voice messages get a reply asking
+    the learner to type. Never a reason to refuse startup."""
+    if settings.elevenlabs_api_key:
+        return ElevenLabsSpeechToText(
+            settings.elevenlabs_api_key,
+            base_url=settings.elevenlabs_base_url,
+            model=settings.voice_model,
+            language=settings.voice_language,
+            timeout=settings.elevenlabs_timeout_seconds,
+        )
+    log.warning("no ElevenLabs key configured; voice answers are off")
     return None
 
 

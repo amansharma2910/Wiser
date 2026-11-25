@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from wiser.channels.base import ChannelAuthError, ChannelTransientError
+from wiser.channels.base import ChannelAuthError, ChannelError, ChannelTransientError
 from wiser.models import (
     ChannelIdentity,
     EventKind,
@@ -57,6 +57,11 @@ class FakeChannelAdapter:
         self.dropped_updates: int = 0
         self.health = TransportHealth(healthy=True, url_configured=False)
 
+        # Voice downloads (ADR 0021). Each call pops a scripted error, if any.
+        self.voice_audio: bytes = b"fake-ogg-audio"
+        self.voice_errors: list[ChannelError] = []
+        self.voice_downloads: list[str] = []
+
     # ------------------------------------------------------------- outbound
 
     async def send(self, message: OutboundMessage) -> SendResult:
@@ -92,12 +97,15 @@ class FakeChannelAdapter:
         kind = EventKind.UNSUPPORTED
         text = None
         voice_file_id = None
+        voice_duration = None
         if isinstance(message.get("text"), str):
             kind = EventKind.TEXT
             text = message["text"]
         elif isinstance(message.get("voice"), dict):
             kind = EventKind.VOICE
             voice_file_id = message["voice"].get("file_id")
+            duration = message["voice"].get("duration")
+            voice_duration = duration if isinstance(duration, int) else None
         return NormalisedUpdate(
             update_id=int(raw["update_id"]),
             chat_id=(message.get("chat") or {}).get("id"),
@@ -106,7 +114,14 @@ class FakeChannelAdapter:
             text=text,
             voice_file_id=voice_file_id,
             raw=raw,
+            voice_duration_secs=voice_duration,
         )
+
+    async def download_voice(self, file_id: str) -> bytes:
+        self.voice_downloads.append(file_id)
+        if self.voice_errors:
+            raise self.voice_errors.pop(0)
+        return self.voice_audio
 
     async def fetch_updates(self, *, offset: int | None, timeout: int) -> list[NormalisedUpdate]:
         self.fetch_calls.append(offset)
