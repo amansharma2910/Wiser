@@ -32,6 +32,7 @@ from wiser.logging import get_logger
 from wiser.runtime import build_runtime
 from wiser.scheduler.service import Scheduler
 from wiser.sender.service import Sender
+from wiser.settings_record import record_single_process
 from wiser.transport.polling import PollingTransport
 from wiser.transport.switch import configure_transport
 from wiser.worker.handler import Handler
@@ -42,6 +43,7 @@ log = get_logger(__name__)
 
 async def amain() -> None:
     runtime = await build_runtime()
+    record_single_process("run")
     settings = runtime.settings
     adapter = build_channel(settings)
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
-import { supabase, supabaseConfigured } from "../lib/supabase";
+import { devToken, supabase, supabaseConfigured } from "../lib/supabase";
 
 const VIEWS = [
   ["overview", "Overview"],
@@ -670,7 +670,7 @@ function Dashboard({ email }) {
     <>
       <div className="row">
         <span className="muted">Signed in as {email}</span>
-        <button onClick={() => supabase.auth.signOut()}>Sign out</button>
+        {!devToken && <button onClick={() => supabase.auth.signOut()}>Sign out</button>}
         {courseId && <button onClick={() => setCourseId(null)}>Back to the current course</button>}
       </div>
       <nav className="tabs" role="tablist">
@@ -697,7 +697,11 @@ export default function Page() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!supabaseConfigured) return;
+    if (devToken) {
+      setSession({ dev: true });
+      return undefined;
+    }
+    if (!supabaseConfigured) return undefined;
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
     return () => data.subscription.unsubscribe();
@@ -722,8 +726,11 @@ export default function Page() {
     <main>
       <h1>Wiser</h1>
       <p className="muted">Your course, in detail.</p>
-      {!supabaseConfigured && <p className="error">The dashboard is not configured on this server.</p>}
-      {supabaseConfigured && session === null && <SignIn />}
+      {!supabaseConfigured && !devToken && (
+        <p className="error">The dashboard is not configured on this server.</p>
+      )}
+      {devToken && <p className="muted">Local development sign-in.</p>}
+      {supabaseConfigured && !devToken && session === null && <SignIn />}
       {error && (
         <div className="card">
           <p className="error">{error}</p>

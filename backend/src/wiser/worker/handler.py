@@ -158,7 +158,7 @@ class Handler:
             name: owner.context(outcome, run_id=run_id, correlation_id=correlation_id)
             for name, owner in self._owners.items()
         }
-        voice_run = VoiceRun()
+        voice_run = self._voice.new_run() if self._voice is not None else VoiceRun()
         for event in events:
             # Events are handled in arrival order whichever way they route, so
             # a mixed batch answers the user's message in its place rather

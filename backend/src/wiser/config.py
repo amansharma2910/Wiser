@@ -303,6 +303,11 @@ class Settings(BaseSettings):
     # so manual testers can jump days (session-engine QA section). Refused in
     # production, like fault injection.
     clock_offset_hours: float = 0.0
+    # Dev only. Dashboard M17: the API accepts a fixed development token for
+    # the configured email instead of Supabase, and the calendar is the fake
+    # adapter, so the dashboard runs locally with no network calls. Refused in
+    # production; logs CRITICAL when set.
+    dashboard_fakes: bool = False
 
     # ---------------------------------------------------------- telemetry
     posthog_api_key: str = ""
@@ -413,6 +418,8 @@ class Settings(BaseSettings):
         at the wrong hour, or a production process living in the future."""
         if self.clock_offset_hours and self.is_production:
             raise ValueError("WISER_CLOCK_OFFSET_HOURS must not be set in production")
+        if self.dashboard_fakes and self.is_production:
+            raise ValueError("WISER_DASHBOARD_FAKES must not be set in production")
         # ADR 0022 decision 6: the same rule the dashboard applies. Here it
         # checks the environment, which is only the settings record's seed.
         try:

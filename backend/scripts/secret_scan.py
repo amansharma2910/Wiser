@@ -38,6 +38,7 @@ PLACEHOLDER_HINTS = (
     "<",
     "dummy",
     "not-a-real",
+    "test-key",
 )
 
 PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -58,11 +59,21 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # which matches any api_key assignment.
     ("elevenlabs api key", re.compile(r"\bsk_[a-f0-9]{40,}\b")),
     ("aws access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    # P5-AC-3. An unquoted environment assignment, as a .env line holds it.
+    # The generic rule below needs a word boundary before "api_key", which
+    # WISER_COMPOSIO_API_KEY has not, so a real Composio or Octen key in a
+    # .env-style line was missed. A ${VAR} reference is not a value.
+    (
+        "environment credential",
+        re.compile(r"\b[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD)\s*=\s*([^\s\"'#$]{16,})"),
+    ),
     ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     (
         "assigned credential",
         re.compile(
-            r"(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|bot[_-]?token)"
+            # (?:\b|_) so a prefixed name such as composio_api_key matches:
+            # an underscore is a word character, so \b alone missed it.
+            r"(?i)(?:\b|_)(?:password|passwd|secret|api[_-]?key|access[_-]?token|bot[_-]?token)"
             r"\b\s*[:=]\s*[\"']([^\"'\s]{8,})[\"']"
         ),
     ),

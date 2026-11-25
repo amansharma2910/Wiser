@@ -24,7 +24,9 @@ from wiser.calendar.base import (
 class FakeCalendarAdapter:
     name = "fake"
 
-    def __init__(self) -> None:
+    def __init__(self, *, auto_active: bool = False) -> None:
+        # Dashboard M17: in local development a link is active at once.
+        self.auto_active = auto_active
         self.blocks: list[BusyBlock] = []
         # Slot-picker C2. Blocks on calendars other than the primary one, and
         # the calendars the connection lists.
@@ -83,11 +85,11 @@ class FakeCalendarAdapter:
     async def link(self, *, user_id: str) -> tuple[str, str]:
         self.links += 1
         account_id = f"ca_fake_{self.links}"
-        self.statuses.setdefault(account_id, "INITIATED")
+        self.statuses.setdefault(account_id, "ACTIVE" if self.auto_active else "INITIATED")
         return account_id, f"https://connect.example.test/{account_id}"
 
     async def status(self, account_id: str) -> str:
-        return self.statuses.get(account_id, "INITIATED")
+        return self.statuses.get(account_id, "ACTIVE" if self.auto_active else "INITIATED")
 
     async def close(self) -> None:
         self.closed = True

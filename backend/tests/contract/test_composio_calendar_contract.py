@@ -150,3 +150,45 @@ class TestConnectionLifecycle:
         )
         text = json.dumps(raw)
         assert "ca_123" not in text and "log_77" not in text
+
+
+class TestExactToolsAndTimeouts:
+    """SP-AC-11 against the literal slugs, not the module's own constants, so
+    a renamed constant cannot hide a wrong tool; and SP-AC-4's timeout path
+    through a real httpx timeout."""
+
+    FREE_BUSY = "/api/v3.1/tools/execute/GOOGLECALENDAR_FREE_BUSY_QUERY"
+    LIST = "/api/v3.1/tools/execute/GOOGLECALENDAR_LIST_CALENDARS"
+
+    async def test_picking_executes_the_free_and_busy_tool_and_nothing_else(self):
+        paths = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            paths.append((request.method, request.url.path))
+            return httpx.Response(200, json=recorded())
+
+        await adapter(handler).busy(connection=CONNECTION, start=START, end=END)
+        assert paths == [("POST", self.FREE_BUSY)]
+        assert all("/tools/execute/" not in p or p == self.FREE_BUSY for _, p in paths)
+
+    async def test_listing_calendars_executes_only_the_list_tool(self):
+        paths = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.path)
+            return httpx.Response(
+                200,
+                json={"successful": True, "data": {"items": [{"id": "primary", "primary": True}]}},
+            )
+
+        await adapter(handler).calendars(connection=CONNECTION)
+        assert paths == [self.LIST]
+
+    async def test_a_slow_composio_answer_is_a_calendar_timeout(self):
+        from wiser.calendar.base import CalendarTimeoutError
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("no answer inside the bound", request=request)
+
+        with pytest.raises(CalendarTimeoutError):
+            await adapter(handler).busy(connection=CONNECTION, start=START, end=END)

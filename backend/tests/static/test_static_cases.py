@@ -721,3 +721,78 @@ def test_only_the_settings_record_writes_the_live_settings():
         assert not environ.search(source), f"{path} reads a schedule setting from the environment"
     record = (ROOT / "src" / "wiser" / "settings_record.py").read_text()
     assert "setattr(self._settings, name" in record
+
+
+def test_the_secret_scan_catches_every_phase_five_key():
+    """P5-AC-3. The ElevenLabs, Composio and Octen keys are caught, quoted in
+    code and unquoted in a .env line. The samples are invented, and each
+    source line carries the scanner's exemption marker so this file stays
+    clean."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from secret_scan import scan_line
+
+    planted = [
+        "WISER_ELEVENLABS_API_KEY=sk_3f9a1c7e5b2d8f4a6c0e9b1d7f3a5c8e2b4d6f8a",  # secret-scan:allow
+        "WISER_COMPOSIO_API_KEY=ak_7fQ2mXv9LpR4sT8wZ1yB",  # secret-scan:allow
+        "WISER_OCTEN_API_KEY=oc4Hd8Kq2Wm7Zp1Xv5Rt9Ln3",  # secret-scan:allow
+        'composio_api_key = "ak_7fQ2mXv9LpR4sT8wZ1yB"',  # secret-scan:allow
+        'octen_api_key = "oc4Hd8Kq2Wm7Zp1Xv5Rt9Ln3"',  # secret-scan:allow
+    ]
+    for sample in planted:
+        assert scan_line(sample), f"the scanner missed {sample[:32]!r}"
+    benign = [
+        "WISER_COMPOSIO_API_KEY=",
+        "WISER_OCTEN_API_KEY=${WISER_OCTEN_API_KEY_FROM_THE_HOST}",
+        "WISER_ELEVENLABS_API_KEY=your-elevenlabs-key",
+        "WISER_SUPABASE_ANON_KEY=",
+    ]
+    for sample in benign:
+        assert not scan_line(sample), f"the scanner cried wolf over {sample[:32]!r}"
+
+
+def test_the_transcribe_task_slot_is_registered():
+    """P5-AC-3 and ADR 0021 decision 6. The voice ledger row's slot exists
+    and the stage writes its spend under it (the integration case
+    TestCase13Spend reads the rows by this slot)."""
+    from wiser.models import TaskSlot
+
+    assert TaskSlot.TRANSCRIBE.value == "transcribe"
+    stage = (ROOT / "src" / "wiser" / "speech" / "stage.py").read_text()
+    assert "TaskSlot.TRANSCRIBE" in stage
+
+
+PHASE_FIVE_PLANS = (
+    "voice-answers",
+    "dashboard",
+    "search-fallback",
+    "slot-picker",
+)
+
+
+def _taxonomy_names(feature: str) -> set[str]:
+    import re
+
+    text = (REPO_ROOT / "docs" / "metrics" / f"{feature}_tracking_plan.md").read_text()
+    section = text.split("## 5. Event Taxonomy", 1)[1].split("\n## ", 1)[0]
+    names: set[str] = set()
+    for line in section.splitlines():
+        if line.startswith("| `"):
+            first_cell = line.split("|")[1]
+            names |= set(re.findall(r"`([a-z_]+)`", first_cell))
+    return names
+
+
+def test_the_phase_five_taxonomy_matches_the_tracking_plans():
+    """P5-AC-4. Every Phase 5 event in the code is in a Phase 5 tracking
+    plan's taxonomy, and every event those plans name exists in the code."""
+    from wiser.telemetry.base import Event
+
+    members = list(Event)
+    phase_five = {str(e) for e in members[members.index(Event.VOICE_RECEIVED) :]}
+    documented = set().union(*(_taxonomy_names(f) for f in PHASE_FIVE_PLANS))
+    missing = sorted(phase_five - documented)
+    assert not missing, f"Phase 5 events missing from the tracking plans: {missing}"
+    known = {str(e) for e in members}
+    for feature in ("voice-answers", "dashboard", "search-fallback"):
+        unknown = sorted(_taxonomy_names(feature) - known)
+        assert not unknown, f"{feature} tracking plan names unknown events: {unknown}"

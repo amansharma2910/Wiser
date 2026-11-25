@@ -239,6 +239,13 @@ def build_calendar_adapter(settings: Settings) -> CalendarAdapter | None:
             base_url=settings.composio_base_url,
             timeout=settings.calendar_timeout_seconds,
         )
+    if settings.dashboard_fakes:
+        # Dashboard M17. A connection made from the dashboard completes at
+        # once, and the calendar is always free. Refused in production.
+        from wiser.calendar.fake import FakeCalendarAdapter
+
+        log.critical("THE CALENDAR IS FAKE. A local development aid only.")
+        return FakeCalendarAdapter(auto_active=True)
     log.info("no Composio key configured; check-ins use the fixed slot")
     return None
 

@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { devToken, supabase } from "./supabase";
 
 // Same origin as the dashboard: Caddy proxies /api/* to the backend.
 export class ApiError extends Error {
@@ -10,8 +10,11 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = "GET", body } = {}) {
-  const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token;
+  let token = devToken;
+  if (!token) {
+    const { data } = await supabase.auth.getSession();
+    token = data?.session?.access_token;
+  }
   const response = await fetch(`/api/dashboard${path}`, {
     method,
     headers: {

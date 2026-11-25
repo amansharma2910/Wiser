@@ -48,6 +48,24 @@ class TokenVerifier(Protocol):
     async def verify(self, token: str) -> Identity: ...
 
 
+# Dashboard M17. The only token the development verifier accepts.
+DEV_TOKEN = "wiser-dev-token"  # noqa: S105  a fixed development value, refused in production
+
+
+class DevTokenVerifier:
+    """Dashboard M17: local development without Supabase. Accepts the one
+    fixed development token as the configured email and nothing else.
+    Configuration refuses it in production (``WISER_DASHBOARD_FAKES``)."""
+
+    def __init__(self, *, email: str) -> None:
+        self._email = email
+
+    async def verify(self, token: str) -> Identity:
+        if token != DEV_TOKEN:
+            raise AuthError(401, "invalid_token")
+        return Identity(sub="dev", email=self._email)
+
+
 class SupabaseVerifier:
     def __init__(
         self,

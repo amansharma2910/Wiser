@@ -25,6 +25,7 @@ from wiser.factories import build_channel
 from wiser.ingest import Ingestor
 from wiser.logging import get_logger
 from wiser.runtime import Runtime, run_until_signalled
+from wiser.settings_record import record_single_process
 from wiser.transport.polling import PollingTransport
 from wiser.transport.switch import configure_transport
 
@@ -33,6 +34,10 @@ log = get_logger(__name__)
 
 async def main(runtime: Runtime) -> None:
     settings = runtime.settings
+    # DA-AC-12. The API alone holds its own settings holder, which does not
+    # see changes a worker in another process applies; production runs
+    # wiser.run instead.
+    record_single_process("api")
     adapter = build_channel(settings)
     ingestor = Ingestor(
         runtime.db,

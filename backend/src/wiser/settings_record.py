@@ -69,6 +69,24 @@ LINK_CODE_MESSAGE = (
 # --------------------------------------------------------------- the holder
 
 
+def record_single_process(entrypoint: str) -> None:
+    """ADR 0022 decision 2's startup guard (DA-AC-12). The live holder is
+    valid only because ADR 0002 keeps the API and the worker in one process,
+    so every entrypoint says at startup whether that holds for it."""
+    if entrypoint == "run":
+        log.info(
+            "settings holder shared by the API and the worker in one process",
+            extra={"entrypoint": entrypoint, "single_process": True},
+        )
+    else:
+        log.warning(
+            "this process holds its own settings holder; dashboard changes applied "
+            "by a worker in another process are not seen here until restart. "
+            "Production runs wiser.run, one process (ADR 0002, ADR 0022)",
+            extra={"entrypoint": entrypoint, "single_process": False},
+        )
+
+
 class LiveSettings:
     """ADR 0022 decision 2. See the module docstring."""
 

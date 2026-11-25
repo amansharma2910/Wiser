@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from wiser.channels.base import VoiceUnavailable
-from wiser.models import EventKind, NormalisedUpdate, TaskSlot
+from wiser.models import EventKind, NormalisedUpdate, SearchHit, TaskSlot
 from wiser.repository import insert_telegram_event
 from wiser.session import copy as say
 from wiser.speech import stage as voice_copy
@@ -39,6 +39,7 @@ from support.planning import (
     script_minutes,
 )
 from support.sessions import (
+    TOPIC_EXTRACT,
     approve_course,
     correct_letter,
     reach_checkin,
@@ -397,3 +398,343 @@ class TestCase21ContentFree:
                 assert not set(properties) & FORBIDDEN_PROPERTIES, (name, properties)
         received = telemetry.properties_for(Event.ANSWER_RECEIVED)
         assert received[-1]["modality"] == "spoken"
+
+
+# ------------------------------------------------------------------------------
+# Blocking gaps closed on 2026-11-25 after the Phase 5 coverage audit.
+
+
+async def at_checkin(worker, db, clock, settings, model_client, search_adapter) -> None:
+    """A course with its first session open at the check-in, where a typed
+    question is answered as a free-form question (SE-AC-17)."""
+    await approve_course(worker, db, clock, settings, model_client, search_adapter)
+    await reach_checkin(worker, db, clock, settings)
+
+
+async def intake_started(worker, db, clock, settings, model_client, *, days: int = 3) -> None:
+    model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=days, topics=3))
+    model_client.script(str(TaskSlot.SYLLABUS_DRAFT), draft_payload(topics=3))
+    script_minutes(model_client, 30)
+    await inject(db, clock, "/setup Postgres advisory locks")
+    await drive(worker, db, clock, settings=settings, limit=4)
+
+
+async def planner_row(db) -> dict:
+    row = await db.fetchrow("select step, intake, data from planner_sessions order by id desc")
+    return dict(row)
+
+
+class TestCase7UntrustedTranscriptsElsewhere:
+    """VA-AC-3 at intake and at a free-form question (plan case 7)."""
+
+    async def test_an_untrusted_intake_answer_changes_nothing(
+        self, worker, db, clock, settings, model_client, search_adapter, speech
+    ):
+        await intake_started(worker, db, clock, settings, model_client)
+        before = await planner_row(db)
+        speech.say("mmm beginner maybe", confidence=0.2)
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies == [voice_copy.UNCLEAR]
+        assert await planner_row(db) == before
+        assert model_client.calls_for(str(TaskSlot.INTAKE_EXTRACTION)) == []
+
+    async def test_an_untrusted_free_form_question_is_not_answered(
+        self, worker, db, clock, settings, model_client, search_adapter, speech
+    ):
+        await at_checkin(worker, db, clock, settings, model_client, search_adapter)
+        before = await db.fetchrow("select step, status from learning_sessions")
+        speech.say("", confidence=0.9)
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies == [voice_copy.UNCLEAR]
+        assert model_client.calls_for(str(TaskSlot.FREEFORM_ANSWER)) == []
+        assert await db.fetchrow("select step, status from learning_sessions") == before
+
+
+class TestCase8MoreConfirmations:
+    """VA-AC-4 for the length choice and a verifier pending request."""
+
+    async def test_a_spoken_choice_never_answers_the_length_conversation(
+        self, worker, db, clock, settings, model_client, search_adapter, speech
+    ):
+        model_client.script(str(TaskSlot.COURSE_ESTIMATE), estimate_payload(days=40, topics=3))
+        script_minutes(model_client, 30)
+        await inject(db, clock, "/setup Postgres advisory locks")
+        for answer in ("beginner", "ship a feature", "30"):
+            await drive(worker, db, clock, settings=settings, limit=4)
+            await inject(db, clock, answer)
+        await drive(worker, db, clock, settings=settings, limit=4)
+        before = await planner_row(db)
+        assert before["step"] == "await_length_choice"
+
+        speech.say("proceed")
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies == [voice_copy.TYPE_IT]
+        assert speech.calls == []
+        assert await planner_row(db) == before
+
+    async def test_a_spoken_pick_never_answers_a_pending_verifier_request(
+        self, worker, db, clock, settings, model_client, search_adapter, speech
+    ):
+        await approve_course(worker, db, clock, settings, model_client, search_adapter)
+        search_adapter.set_default_results(
+            [
+                SearchHit(
+                    url="https://c.example.com/guide", title="A better guide", score=0.96,
+                    text=TOPIC_EXTRACT,
+                ),
+                SearchHit(
+                    url="https://d.example.com/notes", title="Clear notes", score=0.94,
+                    text=TOPIC_EXTRACT,
+                ),
+            ]
+        )  # fmt: skip
+        model_client.script(
+            str(TaskSlot.VERIFY_GRADE),
+            {
+                "verdict": "skip",
+                "justification": "Judged skip: off topic for this course.",
+                "core_ideas": ["Locks are advisory.", "Held per session.", "Release them."],
+            },
+        )
+        await inject(db, clock, "/verify 2")
+        await drive(worker, db, clock, settings=settings)
+        pending = await db.fetchval("select pending_request from courses")
+        assert pending["kind"] == "alternatives_pick"
+        items = await db.fetchval("select count(*) from read_list_items")
+
+        speech.say("one")
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies == [voice_copy.TYPE_IT]
+        assert speech.calls == []
+        assert await db.fetchval("select pending_request from courses") == pending
+        assert await db.fetchval("select count(*) from read_list_items") == items
+
+
+class TestCase8PendingReplan:
+    """VA-AC-5: a pending re-plan is never approved by voice, and a spoken
+    quiz answer during it is graded normally."""
+
+    async def test_a_spoken_yes_leaves_the_proposal_pending(
+        self, worker, db, clock, settings, model_client, search_adapter, speech
+    ):
+        from datetime import timedelta
+
+        from wiser.dev_seed import seed_progress
+
+        await approve_course(
+            worker, db, clock, settings, model_client, search_adapter, days=14, topics=4
+        )
+        await seed_progress(db, settings, now=clock.now(), sessions=5, band="wrong")
+        rows = await db.fetch("select position, scheduled_day from topics order by position")
+        current = {r["position"]: r["scheduled_day"] for r in rows}
+        remaining = {p: d for p, d in current.items() if d > 5}
+        model_client.script(
+            str(TaskSlot.REPLAN),
+            {
+                "topics": [{"position": p, "scheduled_day": d + 1} for p, d in remaining.items()],
+                "reinforce": [1],
+                "estimated_days": 15,
+                "explanation": "A slower pace for the second half.",
+            },
+        )
+        from support.sessions import fire_timers
+
+        await fire_timers(db, clock)
+        await drive(worker, db, clock, settings=settings)
+        assert await db.fetchval("select status from replan_proposals") == "pending"
+
+        speech.say("yes, approve it")
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies[0] == 'Heard: "yes, approve it"'
+        assert model_client.calls_for(str(TaskSlot.APPROVAL_INTENT)) == []
+        assert await db.fetchval("select status from replan_proposals") == "pending"
+
+        checkin = await db.fetchval(
+            "select min(due_at) from timers where status = 'pending' and kind = 'session'"
+        )
+        clock.set(checkin + timedelta(seconds=1))
+        await fire_timers(db, clock)
+        await drive(worker, db, clock, settings=settings)
+        script_lesson(model_client)
+        script_questions(model_client, 1)
+        await inject(db, clock, "ready")
+        await drive(worker, db, clock, settings=settings)
+        before = await answers(db)
+        speech.say(await correct_letter(db))
+        await speak(worker, db, clock, settings, file_id="voice-2")
+        assert await answers(db) == before + 1
+        band = await db.fetchval("select band from quiz_answers order by id desc limit 1")
+        assert band == "correct"
+        assert await db.fetchval("select status from replan_proposals") == "pending"
+
+
+class TestCase12RunBudget:
+    """VA-AC-10: voice work fits the run (parameter 59). Five notes in one
+    batch, each transcription stalling 30 seconds on a scripted clock."""
+
+    async def test_notes_past_the_budget_are_asked_for_again(
+        self, db, settings, clock, telemetry, alerter, planner, sessions, nudger, replanner,
+        verifier, adapter, gateway, model_client, search_adapter, speech,
+    ):  # fmt: skip
+        elapsed = [0.0]
+
+        class StallingSpeech(FakeSpeechToText):
+            async def transcribe(self, audio, *, filename="voice.ogg"):
+                elapsed[0] += 30.0
+                return await speech.transcribe(audio, filename=filename)
+
+        stage = VoiceStage(
+            settings=settings, db=db, channel=adapter, speech=StallingSpeech(), gateway=gateway,
+            telemetry=telemetry, clock=clock, alerter=alerter, monotonic=lambda: elapsed[0],
+        )  # fmt: skip
+        worker = make_worker(
+            db, settings, clock, telemetry, alerter, planner, sessions,
+            (nudger, replanner, verifier), stage,
+        )  # fmt: skip
+        await open_question(worker, db, clock, settings, model_client, search_adapter)
+        after = await last_outbox_id(db)
+        for index in range(5):
+            await inject_voice(db, clock, file_id=f"stall-{index}")
+            clock.advance(seconds=0.01)
+        await drive(worker, db, clock, settings=settings)
+
+        assert len(speech.calls) == 2, "the budget stops transcription after 60 seconds"
+        bodies = await outbox_bodies(db, after=after)
+        assert bodies.count(voice_copy.SEND_AGAIN) == 3
+        assert elapsed[0] <= settings.voice_run_budget_seconds < 120
+        undone = await db.fetchval(
+            "select count(*) from events where kind = 'voice' and status <> 'done'"
+        )
+        assert undone == 0
+        reasons = [p["reason"] for p in telemetry.properties_for(Event.VOICE_REJECTED)]
+        assert reasons.count("run_budget") == 3
+
+
+class TestCase14NoKeyThroughTheFactory:
+    """VA-AC-13 through the factory the runtime uses, not a stage built
+    with None."""
+
+    async def test_no_key_warns_once_and_every_note_gets_the_type_it_reply(
+        self, db, clock, settings, telemetry, alerter, planner, sessions, nudger, replanner,
+        verifier, adapter, gateway, model_client, search_adapter, caplog,
+    ):  # fmt: skip
+        import logging
+
+        from wiser.factories import build_speech
+
+        settings.elevenlabs_api_key = ""
+        with caplog.at_level(logging.WARNING, logger="wiser.factories"):
+            speech_adapter = build_speech(settings)
+        assert speech_adapter is None
+        warnings = [r for r in caplog.records if "ElevenLabs" in r.getMessage()]
+        assert len(warnings) == 1
+        stage = VoiceStage(
+            settings=settings, db=db, channel=adapter, speech=speech_adapter, gateway=gateway,
+            telemetry=telemetry, clock=clock, alerter=alerter,
+        )  # fmt: skip
+        worker = make_worker(
+            db, settings, clock, telemetry, alerter, planner, sessions,
+            (nudger, replanner, verifier), stage,
+        )  # fmt: skip
+        await open_question(worker, db, clock, settings, model_client, search_adapter)
+        for index in range(2):
+            bodies = await speak(worker, db, clock, settings, file_id=f"voice-{index}")
+            assert bodies == [voice_copy.DISABLED]
+        assert adapter.voice_downloads == []
+        assert await transcribe_rows(db) == []
+
+
+class TestCase16SpokenFreeFormQuestion:
+    """VA-AC-20: a spoken free-form question is answered as the typed one
+    would be, on the course run scope."""
+
+    async def test_a_spoken_question_is_answered_and_charged_to_the_run(
+        self, worker, db, clock, settings, model_client, search_adapter, speech, telemetry
+    ):
+        await at_checkin(worker, db, clock, settings, model_client, search_adapter)
+        before = await db.fetchrow("select step, status from learning_sessions")
+        model_client.script(
+            str(TaskSlot.FREEFORM_ANSWER), {"answer": "Because of the reading.", "grounded": True}
+        )
+        speech.say("why do advisory locks exist?")
+        bodies = await speak(worker, db, clock, settings)
+        assert bodies[0] == 'Heard: "why do advisory locks exist?"'
+        assert "Because of the reading." in bodies
+        assert await db.fetchrow("select step, status from learning_sessions") == before
+        assert telemetry.properties_for(Event.FREEFORM_QUESTION_ANSWERED)
+        course = await db.fetchrow("select id, run_scope from courses")
+        run_scope = course["run_scope"] or f"run-course-{course['id']}"
+        scopes = await db.fetch(
+            "select task_slot, budget_scope from model_calls where task_slot = any($1::text[])",
+            [str(TaskSlot.TRANSCRIBE), str(TaskSlot.FREEFORM_ANSWER)],
+        )
+        assert {r["task_slot"] for r in scopes} == {
+            str(TaskSlot.TRANSCRIBE),
+            str(TaskSlot.FREEFORM_ANSWER),
+        }
+        assert {r["budget_scope"] for r in scopes} == {run_scope}
+
+
+ALL_VENDORS = {
+    "elevenlabs_api_key": "el-key-for-the-optional-vendor-test",
+    "composio_api_key": "composio-key-for-the-optional-vendor-test",
+    "octen_api_key": "octen-key-for-the-optional-vendor-test",
+    "supabase_url": "https://project.supabase.example",
+    "dashboard_email": "learner@example.com",
+}
+
+
+class TestCase18EachVendorOptional:
+    """P5-AC-5 (and VA-AC-13's production half): with any one of the Phase 5
+    vendor settings absent, the whole runtime builds in production and only
+    that feature is off. No vendor is called: building makes no request."""
+
+    @pytest.mark.parametrize("absent", ["elevenlabs", "composio", "octen", "supabase"])
+    async def test_the_runtime_builds_in_production_without_it(
+        self, db, settings, tmp_path, monkeypatch, absent
+    ):
+        import httpx
+        from fastapi import FastAPI
+
+        from wiser import runtime as runtime_module
+        from wiser.api.dashboard import build_dashboard_router
+
+        # build_runtime reconfigures the root logger; keep pytest's capture.
+        monkeypatch.setattr(runtime_module, "configure_logging", lambda *a, **k: None)
+        values = dict(ALL_VENDORS)
+        if absent == "supabase":
+            values["supabase_url"] = ""
+        else:
+            values[f"{absent}_api_key"] = ""
+        production = settings.model_copy(
+            update={
+                **values,
+                "environment": "production",
+                "openrouter_api_key": "openrouter-key-for-the-optional-vendor-test",
+                "exa_api_key": "exa-key-for-the-optional-vendor-test",
+                "course_files_dir": tmp_path,
+            }
+        )
+        runtime = await runtime_module.build_runtime(production)
+        try:
+            # Every Phase 1 to 4 owner is built.
+            for part in ("planner", "sessions", "nudges", "replans", "verifier"):
+                assert getattr(runtime, part) is not None, part
+            assert (runtime.speech is None) is (absent == "elevenlabs")
+            assert runtime.voice is not None
+            assert runtime.voice.enabled is (absent != "elevenlabs")
+            assert (runtime.calendar is None) is (absent == "composio")
+            assert (runtime.fallback_search is None) is (absent == "octen")
+            app = FastAPI()
+            app.include_router(
+                build_dashboard_router(
+                    production, db=runtime.db, clock=runtime.clock, telemetry=runtime.telemetry
+                )
+            )
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+                me = await client.get("/api/dashboard/me")
+            # No token: 503 without Supabase, 401 with it.
+            assert me.status_code == (503 if absent == "supabase" else 401)
+        finally:
+            await runtime.aclose()

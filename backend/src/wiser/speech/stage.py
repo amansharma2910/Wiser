@@ -21,6 +21,7 @@ twice, which is the true vendor cost (decision 6).
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -82,10 +83,16 @@ class VoiceRun:
     """One run's voice budget (parameter 59), shared by every voice event in
     the batch."""
 
-    started: float = field(default_factory=time.monotonic)
+    # The elapsed-time source; injectable so a test can spend the budget.
+    monotonic: Callable[[], float] = time.monotonic
+    started: float = field(default=0.0)
+
+    def __post_init__(self) -> None:
+        if not self.started:
+            self.started = self.monotonic()
 
     def elapsed(self) -> float:
-        return time.monotonic() - self.started
+        return self.monotonic() - self.started
 
 
 @dataclass
@@ -106,9 +113,11 @@ class VoiceStage:
         telemetry: Telemetry,
         clock: Clock,
         alerter: Any | None = None,
+        monotonic: Callable[[], float] | None = None,
     ) -> None:
         self._settings = settings
         self._clock = clock
+        self._monotonic = monotonic or time.monotonic
         self._db = db
         self._channel = channel
         self._speech = speech
@@ -119,6 +128,10 @@ class VoiceStage:
         # set until restart, so a bad key costs one alert and no more calls.
         self._auth_failed = False
         self._auth_cleared = False
+
+    def new_run(self) -> VoiceRun:
+        """One run's voice budget, timed by this stage's time source."""
+        return VoiceRun(monotonic=self._monotonic)
 
     @property
     def enabled(self) -> bool:

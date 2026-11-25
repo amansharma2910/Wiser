@@ -27,7 +27,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
 
-from wiser.api.auth import AuthError, Identity, SupabaseVerifier, TokenVerifier
+from wiser.api.auth import (
+    AuthError,
+    DevTokenVerifier,
+    Identity,
+    SupabaseVerifier,
+    TokenVerifier,
+)
 from wiser.api.health import read_health, strip
 from wiser.clock import Clock
 from wiser.config import Settings
@@ -630,8 +636,15 @@ def build_dashboard_router(
     from wiser.session.slots import SlotPicker
     from wiser.telemetry.base import NullTelemetry
 
-    verifier = None
-    if settings.supabase_url and settings.dashboard_email:
+    verifier: TokenVerifier | None = None
+    if settings.dashboard_fakes:
+        # Dashboard M17. Configuration refuses this in production.
+        log.critical(
+            "THE DASHBOARD USES FAKES. The API accepts a fixed development token "
+            "instead of Supabase. This is a local development aid only."
+        )
+        verifier = DevTokenVerifier(email=settings.dashboard_email or "dev@localhost")
+    elif settings.supabase_url and settings.dashboard_email:
         verifier = SupabaseVerifier(
             supabase_url=settings.supabase_url,
             allowed_email=settings.dashboard_email,
