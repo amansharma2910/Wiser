@@ -227,6 +227,11 @@ class Worker:
 
         for event, properties in pending_emits:
             self._telemetry.emit(event, properties)
+        for callback in outcome.after_commit:
+            try:
+                callback()
+            except Exception:
+                log.exception("an after-commit callback failed")
 
         finished = self._clock.now()
         duration_ms = int((finished - started_at).total_seconds() * 1000)

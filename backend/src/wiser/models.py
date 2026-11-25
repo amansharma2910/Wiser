@@ -32,6 +32,8 @@ class EventKind(StrEnum):
     UNSUPPORTED = "unsupported"
     TIMER = "timer"
     CONTINUATION = "continuation"
+    # ADR 0022 decision 4. A dashboard request applied by the settings owner.
+    SETTINGS = "settings"
 
 
 class EventStatus(StrEnum):
@@ -245,6 +247,13 @@ class DomainOp(StrEnum):
     # Phase 5, ADR 0021 decision 7. The transcript of a voice event, stored
     # on the event row in the run's transaction. Audio is never written.
     SAVE_TRANSCRIPT = "save_transcript"
+    # Phase 5, ADR 0022. The settings row and its audit entry, held messages
+    # under new quiet hours, a check-in re-picked only if still pending, and
+    # the dashboard link code's hash.
+    SAVE_SETTINGS = "save_settings"
+    RECOMPUTE_HELD = "recompute_held"
+    REPICK_TIMER = "repick_timer"
+    SAVE_LINK_CODE = "save_link_code"
 
 
 @dataclass(frozen=True)
@@ -268,6 +277,10 @@ class RunOutcome:
     timers: list[TimerRequest] = field(default_factory=list)
     # The third list, added by ADR 0007 decision 5.
     writes: list[DomainWrite] = field(default_factory=list)
+    # ADR 0022 decision 2. Callbacks the worker runs once the run's
+    # transaction has committed, never before and never on failure, so the
+    # live settings never show a change the database does not hold.
+    after_commit: list[Any] = field(default_factory=list)
 
 
 @dataclass

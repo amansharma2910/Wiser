@@ -9,18 +9,19 @@ non-functional requirements.
 from __future__ import annotations
 
 import functools
-from datetime import datetime, time, timedelta
+from datetime import time
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from wiser.models import TaskSlot
 from wiser.quiet_hours import QuietHours
+from wiser.schedule_rules import SettingsInvalid, schedule_of, validate_schedule
 
 # This is a monorepo: the backend package lives in backend/src/wiser, and the
 # single .env sits at the repository root so Compose and the backend share it.
@@ -320,6 +321,14 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"  # noqa: S104  published only inside the Compose network
     api_port: int = 8000
 
+    # ADR 0022 decision 2. The live settings holder, attached at startup. It
+    # writes the settings record's values into this object in place and
+    # answers ``tz`` while a timezone change is pending.
+    _live: Any = PrivateAttr(default=None)
+
+    def attach_live(self, live: Any) -> None:
+        self._live = live
+
     @field_validator("telegram_allowlist", mode="before")
     @classmethod
     def _parse_allowlist(cls, value: object) -> list[int]:
@@ -407,30 +416,31 @@ class Settings(BaseSettings):
         at the wrong hour, or a production process living in the future."""
         if self.clock_offset_hours and self.is_production:
             raise ValueError("WISER_CLOCK_OFFSET_HOURS must not be set in production")
-        start, end, slot = (
-            self.checkin_window_start,
-            self.checkin_window_end,
-            self.checkin_fixed_slot,
-        )
-        if not start < end:
-            raise ValueError("WISER_CHECKIN_WINDOW_START must be before WISER_CHECKIN_WINDOW_END")
-        if not start <= slot < end:
-            raise ValueError("WISER_CHECKIN_FIXED_SLOT must fall inside the check-in window")
-        quiet = self.quiet_hours
-        if quiet.enabled:
-            probe = datetime(2026, 1, 15, tzinfo=self.tz)
-            if quiet.is_quiet(datetime.combine(probe.date(), slot, tzinfo=self.tz)):
-                raise ValueError("WISER_CHECKIN_FIXED_SLOT falls inside quiet hours")
-            minute = datetime.combine(probe.date(), start, tzinfo=self.tz)
-            finish = datetime.combine(probe.date(), end, tzinfo=self.tz)
-            while minute < finish:
-                if quiet.is_quiet(minute):
-                    raise ValueError("WISER_CHECKIN_WINDOW_START to _END overlaps quiet hours")
-                minute += timedelta(minutes=15)
+        # ADR 0022 decision 6: the same rule the dashboard applies. Here it
+        # checks the environment, which is only the settings record's seed.
+        try:
+            validate_schedule(schedule_of(self), quiet_hours_enabled=self.quiet_hours_enabled)
+        except SettingsInvalid as exc:
+            names = {
+                "timezone": "WISER_TIMEZONE",
+                "window_order": (
+                    "WISER_CHECKIN_WINDOW_START must be before WISER_CHECKIN_WINDOW_END"
+                ),
+                "slot_outside_window": (
+                    "WISER_CHECKIN_FIXED_SLOT must fall inside the check-in window"
+                ),
+                "slot_in_quiet_hours": "WISER_CHECKIN_FIXED_SLOT falls inside quiet hours",
+                "window_overlaps_quiet_hours": (
+                    "WISER_CHECKIN_WINDOW_START to _END overlaps quiet hours"
+                ),
+            }
+            raise ValueError(f"{names.get(exc.refusal, exc.refusal)}: {exc}") from None
         return self
 
     @property
     def tz(self) -> ZoneInfo:
+        if self._live is not None:
+            return self._live.tz()
         return ZoneInfo(self.timezone)
 
     @property

@@ -44,6 +44,7 @@ from wiser.memory.base import MemoryAdapter
 from wiser.planner.service import Planner
 from wiser.research.base import SearchAdapter
 from wiser.session.service import SessionEngine
+from wiser.settings_record import LiveSettings, SettingsOwner
 from wiser.speech.base import SpeechToText
 from wiser.speech.stage import VoiceStage
 from wiser.telemetry.base import Telemetry
@@ -78,6 +79,9 @@ class Runtime:
     speech: SpeechToText | None = None
     voice_channel: Any = None
     voice: VoiceStage | None = None
+    # Phase 5, ADR 0022. The live settings holder and the settings owner.
+    live: LiveSettings | None = None
+    settings_owner: SettingsOwner | None = None
 
     def owners(self) -> dict[str, Any]:
         """Keyword arguments for ``Handler``: the Phase 4 owners and the
@@ -87,6 +91,7 @@ class Runtime:
             "replans": self.replans,
             "verifier": self.verifier,
             "voice": self.voice,
+            "settings_owner": self.settings_owner,
         }
 
     async def aclose(self) -> None:
@@ -141,6 +146,11 @@ async def build_runtime(
         alert_sender=alert_sender,
         alerter=alerter,
     )
+    # ADR 0022 decision 1. Before anything reads quiet hours or picks a slot,
+    # the settings record replaces the environment values, which only seed it.
+    runtime.live = LiveSettings(settings, clock)
+    if connect:
+        await runtime.live.load(db, alerter=alerter)
     if planner:
         # ADR 0008 can refuse to start here, and ADR 0010's writability check
         # can too. Both are meant to: a production process with no model key,
@@ -182,6 +192,9 @@ async def build_runtime(
             telemetry=telemetry,
             clock=clock,
             alerter=alerter,
+        )
+        runtime.settings_owner = SettingsOwner(
+            settings=settings, live=runtime.live, telemetry=telemetry, clock=clock
         )
     return runtime
 

@@ -2486,6 +2486,161 @@ async def _write_save_transcript(conn: asyncpg.Connection, p: dict[str, Any], *,
     )
 
 
+# ================================================================ Phase 5
+# The settings record and the dashboard link (ADR 0022).
+
+
+async def load_settings_row(conn: asyncpg.Connection) -> asyncpg.Record | None:
+    return await conn.fetchrow("select * from settings where id = 1")
+
+
+async def seed_settings_row(conn: asyncpg.Connection, schedule: Any, *, now: datetime):
+    """Decision 1: a missing row is inserted from the environment, the seed.
+    Concurrent seeders agree, so a conflict keeps whichever landed first."""
+    await conn.execute(
+        """
+        insert into settings (
+            id, timezone, quiet_hours_start, quiet_hours_end,
+            checkin_window_start, checkin_window_end, checkin_fixed_slot, updated_at
+        ) values (1, $1, $2, $3, $4, $5, $6, $7)
+        on conflict (id) do nothing
+        """,
+        schedule.timezone,
+        schedule.quiet_hours_start,
+        schedule.quiet_hours_end,
+        schedule.checkin_window_start,
+        schedule.checkin_window_end,
+        schedule.checkin_fixed_slot,
+        now,
+    )
+    return await load_settings_row(conn)
+
+
+def _clock_time(value: str):
+    from datetime import time as _time
+
+    hours, minutes = value.split(":")[:2]
+    return _time(int(hours), int(minutes))
+
+
+async def _write_save_settings(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """Decision 4. The row and its audit entry, in the run's transaction."""
+    from datetime import date as _date
+
+    row = p["row"]
+    pending_from = row.get("pending_timezone_from")
+    version = await conn.fetchval(
+        """
+        update settings set
+            timezone = $1, pending_timezone = $2, pending_timezone_from = $3,
+            quiet_hours_start = $4, quiet_hours_end = $5,
+            checkin_window_start = $6, checkin_window_end = $7, checkin_fixed_slot = $8,
+            version = version + 1, updated_at = $9
+        where id = 1
+        returning version
+        """,
+        row["timezone"],
+        row.get("pending_timezone"),
+        _date.fromisoformat(pending_from) if pending_from else None,
+        _clock_time(row["quiet_hours_start"]),
+        _clock_time(row["quiet_hours_end"]),
+        _clock_time(row["checkin_window_start"]),
+        _clock_time(row["checkin_window_end"]),
+        _clock_time(row["checkin_fixed_slot"]),
+        now,
+    )
+    await conn.execute(
+        """
+        insert into settings_changes (version, source, old_values, new_values, created_at)
+        values ($1, $2, $3, $4, $5)
+        """,
+        version,
+        p["source"],
+        p["old"],
+        p["new"],
+        now,
+    )
+
+
+async def _write_recompute_held(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """Decision 4 and DA-AC-8. Messages held for quiet hours and still unsent
+    follow the new window: out of it now, or paced from its new end."""
+    from zoneinfo import ZoneInfo
+
+    from wiser.quiet_hours import QuietHours
+
+    quiet = QuietHours(
+        start=_clock_time(p["start"]),
+        end=_clock_time(p["end"]),
+        timezone=ZoneInfo(p["timezone"]),
+    )
+    rows = await conn.fetch(
+        """
+        select id from outbox
+        where status = $1 and send_after > $2
+        order by send_after, id
+        for update
+        """,
+        OutboxStatus.QUEUED.value,
+        now,
+    )
+    rate = int(p["release_rate_seconds"])
+    for index, row in enumerate(rows):
+        await conn.execute(
+            "update outbox set send_after = $2 where id = $1",
+            row["id"],
+            quiet.release_time(now, index, rate),
+        )
+
+
+async def _write_repick_timer(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """DA-AC-9. The old check-in is cancelled only if it is still pending,
+    and the new one is set only if the old one was. A timer the scheduler
+    has already fired is left alone, so a change racing a due check-in
+    yields exactly one check-in."""
+    cancelled = await conn.fetchval(
+        """
+        update timers set status = $2
+        where id = $1 and status = $3
+        returning id
+        """,
+        int(p["timer_id"]),
+        TimerStatus.CANCELLED.value,
+        TimerStatus.PENDING.value,
+    )
+    if cancelled is None:
+        return
+    await insert_timer(
+        conn,
+        kind=p["kind"],
+        due_at=datetime.fromisoformat(p["due_at"]),
+        payload=p["payload"],
+        now=now,
+    )
+
+
+async def _write_save_link_code(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """Decision 8. Only the hash is stored; a new code replaces the last."""
+    await conn.execute(
+        """
+        insert into telegram_link (id, code_hash, code_expires_at, code_requested_at, attempts)
+        values (1, $1, $2, $3, 0)
+        on conflict (id) do update set
+            code_hash = excluded.code_hash,
+            code_expires_at = excluded.code_expires_at,
+            code_requested_at = excluded.code_requested_at,
+            attempts = 0
+        """,
+        p["code_hash"],
+        datetime.fromisoformat(p["expires_at"]),
+        now,
+    )
+
+
+async def telegram_link(conn: asyncpg.Connection) -> asyncpg.Record | None:
+    return await conn.fetchrow("select * from telegram_link where id = 1")
+
+
 _DOMAIN_WRITERS = {
     DomainOp.SAVE_SESSION: _write_save_session,
     DomainOp.SAVE_SYLLABUS_VERSION: _write_save_syllabus_version,
@@ -2518,6 +2673,10 @@ _DOMAIN_WRITERS = {
     DomainOp.ADD_ALTERNATIVE: _write_add_alternative,
     DomainOp.SAVE_APPROVED_SYLLABUS_VERSION: _write_save_approved_syllabus_version,
     DomainOp.SAVE_TRANSCRIPT: _write_save_transcript,
+    DomainOp.SAVE_SETTINGS: _write_save_settings,
+    DomainOp.RECOMPUTE_HELD: _write_recompute_held,
+    DomainOp.REPICK_TIMER: _write_repick_timer,
+    DomainOp.SAVE_LINK_CODE: _write_save_link_code,
 }
 
 

@@ -76,6 +76,7 @@ from wiser.models import (
 )
 from wiser.owner_support import verify_gate
 from wiser.planner.service import PLANNER_TIMER_KIND, Planner
+from wiser.schedule_names import SETTINGS_OWNER, SETTINGS_TIMER_KIND
 from wiser.session.service import SessionEngine
 from wiser.session.state import SESSION_TIMER_KIND, is_confirmation, is_ready
 from wiser.speech.stage import VoiceRun
@@ -113,12 +114,16 @@ class Handler:
         replans: Any | None = None,
         verifier: Any | None = None,
         voice: Any | None = None,
+        settings_owner: Any | None = None,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
         # ADR 0021. None keeps the Phase 1 reply to voice, which is what a
         # handler built for a CLI command, or with no planner, still gives.
         self._voice = voice
+        # ADR 0022 decision 4. Settings changes and dashboard requests arrive
+        # as internal events, and a pending timezone folds on a timer.
+        self._settings_owner = settings_owner
         # ADR 0017 decision 1. Typed loosely on purpose: the worker names the
         # owners by role and never imports one Phase 4 package from another.
         self._owners: dict[str, Any] = {
@@ -185,6 +190,11 @@ class Handler:
                     continue
                 event = routed
             owner = await self._route(event, ctx, sctx, octx)
+            if owner == "settings":
+                await self._settings_owner.handle(
+                    event, outcome=outcome, sessions=self._sessions, sctx=sctx, now=now
+                )
+                continue
             if owner == "planner" and await self._planner.handle(event, ctx, now=now):
                 continue
             if owner in self._owners:
@@ -233,6 +243,8 @@ class Handler:
                 return "planner"
             if owner == str(ContinuationOwner.SESSION) and self._sessions is not None:
                 return "session"
+            if owner == SETTINGS_OWNER:
+                return "settings" if self._settings_owner is not None else "unrouted"
             return self._phase_four(owner)
         if event.source is EventSource.TIMER:
             kind = str(event.payload.get("timer_kind"))
@@ -242,6 +254,8 @@ class Handler:
                 return "session" if self._sessions is not None else "unrouted"
             if kind in PHASE_ONE_TIMER_KINDS:
                 return "phase_one"
+            if kind == SETTINGS_TIMER_KIND:
+                return "settings" if self._settings_owner is not None else "unrouted"
             return self._phase_four(kind)
         text = (event.text or "").strip()
         if text.lower().startswith(("/timer",)):

@@ -26,6 +26,7 @@ requires of the planner.
 from __future__ import annotations
 
 import asyncio
+import json
 import random
 import uuid
 from dataclasses import dataclass, field
@@ -196,6 +197,41 @@ class SessionEngine:
         budget = self._settings.planner_step_budget_seconds
         deadline = asyncio.get_running_loop().time() + budget
         return SessionContext(outcome=outcome, deadline=deadline, **kwargs)
+
+    async def repick_checkin(self, ctx: SessionContext, *, now: datetime) -> bool:
+        """ADR 0022 decision 4 and DA-AC-9. Re-pick the course's next pending
+        check-in under the settings in force, on the same local day where
+        that is still ahead, otherwise on the next study day. The write
+        cancels the old timer only if it is still pending and sets the new
+        one only then, so a check-in the scheduler has already fired is
+        delivered once and not re-picked."""
+        await self._load(ctx)
+        course = ctx.course
+        if course is None or course.status is not CourseStatus.ACTIVE:
+            return False
+        async with self._db.acquire() as conn:
+            pending = await next_session_timer(conn, course.id)
+        if pending is None:
+            return False
+        raw = pending["payload"]
+        payload = dict(raw) if isinstance(raw, dict) else json.loads(raw)
+        day = pending["due_at"].astimezone(self.tz).date()
+        pick = await self._slots.pick_on(course, day, purpose="next")
+        if pick.at <= now:
+            pick = await self._slots.next_checkin(course, now=now, purpose="next")
+        payload.update(planned_at=pick.at.isoformat(), slot_source=pick.source)
+        ctx.outcome.writes.append(
+            DomainWrite(
+                op=DomainOp.REPICK_TIMER,
+                payload={
+                    "timer_id": pending["id"],
+                    "kind": SESSION_TIMER_KIND,
+                    "due_at": pick.at.isoformat(),
+                    "payload": payload,
+                },
+            )
+        )
+        return True
 
     async def course_live(self, ctx: SessionContext) -> bool:
         await self._load(ctx)

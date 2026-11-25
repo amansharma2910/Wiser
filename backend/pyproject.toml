@@ -119,6 +119,9 @@ source_modules = [
     "wiser.replan",
     "wiser.verifier",
     "wiser.speech",
+    "wiser.settings_record",
+    "wiser.schedule_rules",
+    "wiser.schedule_names",
 ]
 forbidden_modules = [
     "wiser.api",
