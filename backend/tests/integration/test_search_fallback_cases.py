@@ -17,7 +17,7 @@ from wiser.models import Decision, Judge, ResearchUsage, SearchHit, TaskSlot
 from wiser.research.base import SearchAuthError, SearchTransientError
 from wiser.research.fake import FakeSearchAdapter
 from wiser.research.service import Researcher
-from wiser.telemetry.base import Event
+from wiser.telemetry.base import FORBIDDEN_PROPERTIES, Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -103,8 +103,9 @@ class TestCase3And4TheFallback:
         ]
         completed = telemetry.properties_for(Event.SEARCH_COMPLETED)
         assert [p["outcome"] for p in completed] == ["transient", "ok"]
-        for props in issued + completed:
-            assert "query" not in props
+        for name, props in telemetry.raw:
+            if name.startswith("search_"):
+                assert not set(props) & FORBIDDEN_PROPERTIES, (name, props)
         assert model_client.calls_for(str(TaskSlot.QUERY_REFORMULATION)) == []
 
     async def test_an_empty_exa_result_goes_to_octen_before_any_reformulation(
@@ -134,6 +135,35 @@ class TestCase5BothFail:
         search_adapter.fail_next = 1
         octen.fail_next = 1
         with pytest.raises(SearchTransientError):
+            await research(researcher)
+
+    async def test_an_exa_error_and_an_empty_octen_answer_reformulate_once(
+        self, researcher, search_adapter, octen, model_client
+    ):
+        """SF-AC-7, plan case 4. Octen answered, so the query is the problem:
+        the reformulation runs, and no error reaches the timer retry."""
+        search_adapter.fail_next = 1
+        octen.script_results([])
+        model_client.script(str(TaskSlot.QUERY_REFORMULATION), {"query": "postgres advisory lock"})
+        judge(model_client)
+        outcome = await research(researcher)
+        assert len(model_client.calls_for(str(TaskSlot.QUERY_REFORMULATION))) == 1
+        assert len(search_adapter.queries) == 2
+        assert search_adapter.queries[1] == "postgres advisory lock"
+        assert outcome.accepted, "the reformulated query found reading"
+
+    async def test_an_exa_error_and_an_octen_error_propagate_exa_s(
+        self, researcher, search_adapter, octen
+    ):
+        """SF-AC-3: the primary's error, not the fallback's, reaches the retry."""
+
+        class ExaDown(SearchTransientError):
+            pass
+
+        search_adapter.fail_next = 1
+        search_adapter.fail_with = ExaDown
+        octen.fail_next = 1
+        with pytest.raises(ExaDown):
             await research(researcher)
 
     async def test_both_empty_still_reformulates_once(
@@ -181,10 +211,10 @@ class TestCase6Caps:
         search_adapter.fail_next = 1
         octen.script_results([])
         usage = ResearchUsage(searches=cap - 2, fallback_reserve=1)
-        # Exa errored and Octen found nothing: Exa's error propagates, so the
-        # verifier's own timer retry takes over, and nothing reformulates.
-        with pytest.raises(SearchTransientError):
-            await research(researcher, usage=usage)
+        # Exa errored and Octen found nothing: the result is empty, and the
+        # reformulation is refused because the reserve is spent.
+        outcome = await research(researcher, usage=usage)
+        assert outcome.accepted == []
         assert len(octen.queries) == 1
         assert model_client.calls_for(str(TaskSlot.QUERY_REFORMULATION)) == []
         assert usage.searches == cap

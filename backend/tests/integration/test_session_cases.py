@@ -106,7 +106,7 @@ class TestCase8ACompressedCourse:
         # SE-AC-20: every event is in the taxonomy, and no property carries
         # content, whatever the call site passed.
         names = {str(event) for event in Event}
-        for name, properties in telemetry.events:
+        for name, properties in telemetry.raw:
             assert name in names
             assert not set(properties) & FORBIDDEN_PROPERTIES
             assert "advisory" not in str(properties).lower()

@@ -200,6 +200,13 @@ function Overview({ data, current }) {
           {course.active_days} days a week. Status: {course.status}
           {course.paused_reason ? ` (paused: ${course.paused_reason})` : ""}.
         </p>
+        <p>
+          Completed {course.sessions_completed} of {course.sessions_planned} sessions
+          {course.sessions_planned
+            ? ` (${Math.round((100 * course.sessions_completed) / course.sessions_planned)}%)`
+            : ""}
+          .
+        </p>
         <p>Next check-in: {course.next_checkin ? when(course.next_checkin) : "none scheduled"}</p>
       </div>
       <div className="card table-wrap">

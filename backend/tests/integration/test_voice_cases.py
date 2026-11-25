@@ -392,7 +392,7 @@ class TestCase21ContentFree:
         names = {name for name, _ in telemetry.events}
         assert {str(Event.VOICE_RECEIVED), str(Event.VOICE_TRANSCRIBED)} <= names
         assert str(Event.VOICE_REJECTED) in names
-        for name, properties in telemetry.events:
+        for name, properties in telemetry.raw:
             if name.startswith("voice_"):
                 assert not set(properties) & FORBIDDEN_PROPERTIES, (name, properties)
         received = telemetry.properties_for(Event.ANSWER_RECEIVED)

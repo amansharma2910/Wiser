@@ -400,6 +400,12 @@ def dashboard_router(
                 "minutes_per_day": course.minutes_per_day,
                 "active_days": course.active_days,
                 "next_checkin": _iso(next_checkin),
+                # PRD section 4: completion shown on the dashboard, on the
+                # weekly summary's basis so the two always agree.
+                "sessions_completed": sum(
+                    1 for s in sessions if s.status is LearningStatus.COMPLETED
+                ),
+                "sessions_planned": course.estimated_days,
             },
             "topics": [
                 {

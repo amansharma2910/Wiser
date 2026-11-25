@@ -131,7 +131,7 @@ class TestCase5ThreeDaysThenAPause:
         assert ended[0]["nudges_sent"] == 3
         assert await db.fetchval("select count(*) from outbox where reason = 'nudge'") == 4
         # NP-AC-15. No nudge event carries content.
-        for name, properties in telemetry.events:
+        for name, properties in telemetry.raw:
             if name.startswith(("nudge", "stall", "course_paused_for_missed")):
                 assert not set(properties) & FORBIDDEN_PROPERTIES
 

@@ -255,8 +255,12 @@ class MemoryTelemetry:
 
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, Any]]] = []
+        # What call sites actually passed, before the scrub. A "no content"
+        # assertion must read these: the scrubbed list can never fail one.
+        self.raw: list[tuple[str, dict[str, Any]]] = []
 
     def emit(self, event: Event, properties: dict[str, Any] | None = None) -> None:
+        self.raw.append((str(event), dict(properties or {})))
         self.events.append((str(event), scrub(properties)))
 
     def count(self, event: Event) -> int:
@@ -267,6 +271,7 @@ class MemoryTelemetry:
 
     def clear(self) -> None:
         self.events.clear()
+        self.raw.clear()
 
     async def start(self) -> None:
         return None

@@ -531,7 +531,7 @@ class TestRemainingCriteria:
         replan = {"weekly_summary_sent", "replan_proposed", "replan_approved", "topic_reinforced"}
         seen = {n for n, _ in telemetry.events}
         assert replan <= seen
-        for name, properties in telemetry.events:
+        for name, properties in telemetry.raw:
             assert name in names
             assert not set(properties) & FORBIDDEN_PROPERTIES
 

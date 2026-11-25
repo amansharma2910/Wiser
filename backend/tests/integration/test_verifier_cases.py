@@ -123,7 +123,7 @@ class TestCase3VerifyByCommand:
 
         await say(worker, db, clock, settings, "/verify 9")
         assert "Send /verify and a number" in (await outbox_bodies(db))[-1]
-        for name, properties in telemetry.events:
+        for name, properties in telemetry.raw:
             if name.startswith(("verify", "source", "alternatives")):
                 assert not set(properties) & FORBIDDEN_PROPERTIES
 

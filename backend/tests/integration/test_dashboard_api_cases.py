@@ -193,6 +193,10 @@ class TestCase8Views:
         statuses = {t["position"]: t["status"] for t in course["topics"]}
         assert statuses[1] in ("in_progress", "done")
         assert "not_started" in statuses.values()
+        # PRD section 4: completion on the weekly summary's basis.
+        assert course["course"]["sessions_completed"] == 1
+        planned = await db.fetchval("select estimated_days from courses")
+        assert course["course"]["sessions_planned"] == planned
 
         mastery = (await api.get("/api/dashboard/mastery", headers=GOOD)).json()
         assert sum(sum(t["bands"].values()) for t in mastery["topics"]) >= 1

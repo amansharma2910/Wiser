@@ -467,8 +467,9 @@ class Researcher:
         """ADR 0024 decision 3. Exa first; on an error or no hits, the same
         query to Octen if a search remains under the course cap (the reserve
         is Octen's to spend). Every provider call counts and is visible. If
-        both fail, Exa's error propagates, so the reformulation and the timer
-        retry run exactly as before."""
+        both fail, or Octen cannot be called, Exa's error propagates, so the
+        timer retry runs exactly as before. If Octen answers with nothing,
+        the result is empty and the reformulation runs (SF-AC-7)."""
         if self._circuit_open():
             # C1. Exa failed repeatedly and recently: the query goes straight
             # to Octen. Octen's error propagates, so the timer retries run;
@@ -490,13 +491,18 @@ class Researcher:
         if (error is not None or not hits) and self.has_fallback:
             if usage.searches < self._settings.research_searches_per_course:
                 assert self._fallback is not None  # noqa: S101  has_fallback checked it
-                fallback_hits, _ = await self._provider_call(
+                fallback_hits, fallback_error = await self._provider_call(
                     self._fallback, "octen", fallback=True, course_id=course_id,
                     topic_index=topic_index, query=query, attempt=attempt,
                     reformulated=reformulated, usage=usage,
                 )  # fmt: skip
                 if fallback_hits:
                     return fallback_hits
+                if fallback_error is None:
+                    # SF-AC-7. Octen answered and found nothing, so the query
+                    # is the problem, not the provider: the empty result goes
+                    # to the reformulation, as an empty Exa answer would.
+                    return []
             else:
                 self._budget_exhausted(course_id, BudgetKind.SEARCHES_COURSE)
         if error is not None:
