@@ -128,6 +128,13 @@ JavaScript: Supabase OTP sign-in with sign-up off, the link flow, a tab per
 view, the settings form, and the calendar card, which polls after the
 Composio redirect. It calls only `/api/dashboard/*` on its own origin.
 
+**Local development (M17).** `WISER_DASHBOARD_FAKES=true`, refused in
+production and logged CRITICAL, makes the API accept the fixed token
+`wiser-dev-token` (`api/auth.py`, `DevTokenVerifier`) for the dashboard email,
+and, with no Composio key, makes the calendar a `FakeCalendarAdapter` that
+connects at once. The front end signs in with that token when built or run
+with `NEXT_PUBLIC_WISER_DEV_TOKEN`. See dashboard/README.md.
+
 **Hosting.** `infra/caddy/Dockerfile` builds the export in a Node stage with
 the public Supabase URL and anon key and copies it into Caddy, which serves
 the files and proxies `/api/*`, `/health` and the webhook path to the app.
@@ -186,15 +193,19 @@ settings, and the build-only `WISER_SUPABASE_ANON_KEY`.
 - **DA-AC-12's guard** checks what the holder design needs: only the settings
   record assigns the live fields, and nothing reads them from the process
   environment. Reading `settings.tz` everywhere is the design, not a breach.
+  Its "startup records the single-process guard" half is
+  `settings_record.record_single_process`: `wiser.run` logs an INFO line that
+  the holder is shared, `wiser.api` alone logs a WARNING that it is not.
 - **The link code is in the outbox row's body**, because sending it requires
   it. `telegram_link` holds only the hash, which is what DA-AC-3 checks.
 
 ## Known Limits
 
 - Running the API alone (`python -m wiser.api`) gives that process its own
-  holder, which does not see changes the worker applies. Production runs
-  `wiser.run`, one process.
-- A preview calls the calendar like a pick does, so a slow calendar delays it by up to parameter 31.
+  holder, which does not see changes the worker applies, and says so at
+  startup. Production runs `wiser.run`, one process.
+- A preview calls the calendar like a pick does, so a slow calendar delays it
+  by up to parameter 31.
 - Composio's token lifetime and response shape are verified only by manual
   test 44 (ADR 0023 decision 7).
 
