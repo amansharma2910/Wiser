@@ -69,6 +69,27 @@ def upgrade() -> None:
                 check (provider in ('exa', 'octen'))
         """
     )
+    # ------------------------------------------------ calendar connection
+    # ADR 0023 decision 5. The token goes; a row that had one keeps its place
+    # with no connected account, which the slot picker reads as a broken
+    # connection: fixed slot, and one message asking to reconnect.
+    op.execute(
+        """
+        alter table calendar_connections
+            drop column token_ciphertext,
+            alter column scope drop not null,
+            alter column connected_at drop not null,
+            alter column provider set default 'composio',
+            add column connected_account_id text,
+            add column pending_account_id   text,
+            add column composio_user_id     text
+        """
+    )
+    op.execute(
+        "update calendar_connections set provider = 'composio', scope = null, "
+        "reconnect_requested_at = null"
+    )
+
     # ---------------------------------------------------------- settings
     op.execute(
         """
@@ -136,6 +157,19 @@ def downgrade() -> None:
     op.execute("drop table telegram_link")
     op.execute("drop table settings_changes")
     op.execute("drop table settings")
+    op.execute("delete from calendar_connections")
+    op.execute(
+        """
+        alter table calendar_connections
+            drop column connected_account_id,
+            drop column pending_account_id,
+            drop column composio_user_id,
+            alter column provider set default 'google',
+            alter column connected_at set not null,
+            alter column scope set not null,
+            add column token_ciphertext bytea not null
+        """
+    )
     op.execute("alter table read_list_items drop column provider")
     op.execute(
         """

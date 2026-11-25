@@ -18,7 +18,6 @@ import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from wiser.calendar.tokens import TokenCipher
 from wiser.cli_accountability import register as register_accountability
 from wiser.cli_learning import register as register_learning
 from wiser.cli_surfaces import register as register_surfaces
@@ -611,9 +610,6 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging("INFO", stream=sys.stderr)
     if args.command == "run":
         return cmd_run(args)
-    if args.command == "connect-calendar" and args.generate_key:
-        print(TokenCipher.generate_key())
-        return 0
     if args.command in _LEARNING_COMMANDS:
         command, needs_planner = _LEARNING_COMMANDS[args.command]
         return asyncio.run(

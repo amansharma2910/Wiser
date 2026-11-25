@@ -53,6 +53,10 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # the generic rule.
     ("google oauth client secret", re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{20,}\b")),
     ("mem0 api key", re.compile(r"\bm0-[A-Za-z0-9]{30,}\b")),
+    # Phase 5 (P5-AC-3). ElevenLabs keys carry an sk_ prefix; Composio and
+    # Octen keys have no published prefix and rely on the generic rule below,
+    # which matches any api_key assignment.
+    ("elevenlabs api key", re.compile(r"\bsk_[a-f0-9]{40,}\b")),
     ("aws access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("private key block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     (

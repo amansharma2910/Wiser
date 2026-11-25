@@ -1789,33 +1789,63 @@ async def calendar_connection(conn: asyncpg.Connection) -> asyncpg.Record | None
     return await conn.fetchrow("select * from calendar_connections where id = 1")
 
 
-async def save_calendar_connection(
-    conn: asyncpg.Connection,
-    *,
-    ciphertext: bytes,
-    scope: str,
-    user_type: str | None,
-    now: datetime,
-) -> None:
-    """ADR 0015. A second connection replaces the first: one row, one token."""
+async def _write_calendar_pending(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """ADR 0023 decision 3. A connection started from the dashboard and not
+    yet active. An existing connection keeps working meanwhile."""
     await conn.execute(
         """
-        insert into calendar_connections (id, token_ciphertext, scope, user_type, connected_at)
-        values (1, $1, $2, $3, $4)
+        insert into calendar_connections (id, provider, pending_account_id, composio_user_id)
+        values (1, 'composio', $1, $2)
         on conflict (id) do update
-        set token_ciphertext = excluded.token_ciphertext, scope = excluded.scope,
-            user_type = excluded.user_type, connected_at = excluded.connected_at,
-            reconnect_requested_at = null
+        set pending_account_id = excluded.pending_account_id,
+            composio_user_id = excluded.composio_user_id
         """,
-        ciphertext,
-        scope,
-        user_type,
-        now,
+        p["account_id"],
+        p["user_id"],
     )
 
 
-async def delete_calendar_connection(conn: asyncpg.Connection) -> bool:
-    return (await conn.execute("delete from calendar_connections where id = 1")) != "DELETE 0"
+async def _write_calendar_connected(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """ADR 0023 decision 3, applied idempotently: a repeat for the account
+    already connected changes nothing."""
+    await conn.execute(
+        """
+        insert into calendar_connections (
+            id, provider, connected_account_id, composio_user_id, connected_at
+        ) values (1, 'composio', $1, $2, $3)
+        on conflict (id) do update
+        set connected_account_id = excluded.connected_account_id,
+            composio_user_id = excluded.composio_user_id,
+            connected_at = excluded.connected_at,
+            pending_account_id = null,
+            reconnect_requested_at = null
+        where calendar_connections.connected_account_id
+            is distinct from excluded.connected_account_id
+        """,
+        p["account_id"],
+        p["user_id"],
+        now,
+    )
+    await conn.execute(
+        "update calendar_connections set pending_account_id = null "
+        "where id = 1 and pending_account_id = $1",
+        p["account_id"],
+    )
+
+
+async def _write_calendar_pending_cleared(
+    conn: asyncpg.Connection, p: dict[str, Any], *, now
+) -> None:
+    await conn.execute(
+        "update calendar_connections set pending_account_id = null "
+        "where id = 1 and pending_account_id = $1",
+        p["account_id"],
+    )
+
+
+async def _write_calendar_removed(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """ADR 0023 decision 4: the local row goes whatever the remote calls do."""
+    await conn.execute("delete from calendar_connections where id = 1")
 
 
 async def next_session_timer(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
@@ -2677,6 +2707,10 @@ _DOMAIN_WRITERS = {
     DomainOp.RECOMPUTE_HELD: _write_recompute_held,
     DomainOp.REPICK_TIMER: _write_repick_timer,
     DomainOp.SAVE_LINK_CODE: _write_save_link_code,
+    DomainOp.CALENDAR_PENDING: _write_calendar_pending,
+    DomainOp.CALENDAR_CONNECTED: _write_calendar_connected,
+    DomainOp.CALENDAR_PENDING_CLEARED: _write_calendar_pending_cleared,
+    DomainOp.CALENDAR_REMOVED: _write_calendar_removed,
 }
 
 

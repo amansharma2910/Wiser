@@ -18,10 +18,10 @@ from wiser.calendar.base import (
     BusyBlock,
     CalendarAdapter,
     CalendarAuthError,
+    CalendarConnection,
     CalendarError,
     CalendarTimeoutError,
 )
-from wiser.calendar.tokens import TokenCipher, TokenCipherError
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
@@ -41,7 +41,7 @@ SNOOZE_LEAD = timedelta(minutes=30)
 class Pick:
     at: datetime
     source: str  # "calendar" or "fixed"
-    reason: str  # "none", "not_connected", "no_free_fit", "error", "timeout", "token_invalid"
+    reason: str  # "none", "not_connected", "no_free_fit", "error", "timeout", "connection_invalid"
     reconnect: bool = False
 
 
@@ -255,21 +255,23 @@ class SlotPicker:
         if row is None:
             return [], "fixed", "not_connected", False
         reconnect = row["reconnect_requested_at"] is None
-        try:
-            token = TokenCipher(self._settings.token_encryption_key).decrypt(
-                row["token_ciphertext"]
-            )
-        except TokenCipherError:
-            self._failed("TokenCipherError", 0)
-            return [], "fixed", "token_invalid", reconnect
+        if not row["connected_account_id"]:
+            # ADR 0023 decision 5. A row with no connected account is a
+            # connection to repair: a v1 token dropped by migration 0006, or
+            # a Composio connection that reached a terminal status.
+            return [], "fixed", "connection_invalid", reconnect
+        connection = CalendarConnection(
+            account_id=row["connected_account_id"],
+            user_id=row["composio_user_id"] or self._settings.composio_user_id,
+        )
         start = _at(day, self._settings.checkin_window_start, self.tz)
         end = _at(day, self._settings.checkin_window_end, self.tz)
         began = self._clock.now()
         try:
-            blocks = await self._calendar.busy(refresh_token=token, start=start, end=end)
+            blocks = await self._calendar.busy(connection=connection, start=start, end=end)
         except CalendarAuthError as exc:
             self._failed(type(exc).__name__, self._elapsed_ms(began))
-            return [], "fixed", "token_invalid", reconnect
+            return [], "fixed", "connection_invalid", reconnect
         except CalendarTimeoutError as exc:
             self._failed(type(exc).__name__, self._elapsed_ms(began))
             return [], "fixed", "timeout", False

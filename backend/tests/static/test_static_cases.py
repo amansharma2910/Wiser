@@ -454,9 +454,6 @@ def test_the_env_example_documents_every_phase_three_setting():
         "end_course_confirm_minutes",
         "session_recap_gap_hours",
         "mem0_api_key",
-        "google_client_id",
-        "google_client_secret",
-        "token_encryption_key",
     }
     assert phase_three <= set(Settings.model_fields), "a setting was renamed"
     missing = [name for name in sorted(phase_three) if f"WISER_{name.upper()}=" not in example]
@@ -473,6 +470,9 @@ def test_the_phase_three_vendors_stay_behind_their_ports():
         [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
     )
     assert "SP-M11: the processing core never imports the calendar vendor KEPT" in result.stdout
+    assert (
+        'forbidden_modules = ["wiser.calendar.composio"]' in (ROOT / "pyproject.toml").read_text()
+    )
     assert "ML-AC-10: the processing core never imports the memory vendor KEPT" in result.stdout
 
     from wiser.session import memory, service, slots
@@ -480,7 +480,7 @@ def test_the_phase_three_vendors_stay_behind_their_ports():
 
     for module in (service, slots, memory, handler):
         source = inspect.getsource(module)
-        assert "GoogleCalendarAdapter" not in source
+        assert "ComposioCalendarAdapter" not in source
         assert "Mem0Adapter" not in source
 
 
@@ -562,7 +562,7 @@ def test_the_phase_four_owners_are_fenced():
             for vendor in (
                 "OpenRouterClient",
                 "ExaAdapter",
-                "GoogleCalendarAdapter",
+                "ComposioCalendarAdapter",
                 "Mem0Adapter",
                 "TelegramAdapter",
             ):
@@ -648,3 +648,17 @@ def test_the_speech_vendor_stays_behind_its_port():
         ROOT / "src" / "wiser" / "session" / "service.py",
     ):
         assert "ElevenLabsSpeechToText" not in path.read_text(), path
+
+
+def test_the_adr_0015_token_path_is_gone():
+    """ADR 0023 decision 6. No Google client, token cipher or CLI connect
+    command remains, and no setting or column holds a Google token."""
+    from wiser.config import Settings
+
+    for name in ("google_client_id", "google_client_secret", "token_encryption_key"):
+        assert name not in Settings.model_fields, name
+    for path in ("calendar/google.py", "calendar/tokens.py"):
+        assert not (ROOT / "src" / "wiser" / path).exists(), path
+    example = (REPO_ROOT / ".env.example").read_text()
+    assert "WISER_GOOGLE_CLIENT_SECRET=" not in example
+    assert "WISER_TOKEN_ENCRYPTION_KEY=" not in example

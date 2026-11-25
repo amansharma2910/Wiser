@@ -291,8 +291,8 @@ class SessionEngine:
             await self._alerter.raise_alert(
                 AlertType.CALENDAR_DISCONNECTED,
                 "Wiser: calendar disconnected",
-                "The calendar token was refused or would not decrypt. Check-ins use the fixed "
-                "slot until wiser connect-calendar is run again.",
+                "The calendar connection was refused or is no longer active. Check-ins use the "
+                "fixed slot until the calendar is reconnected from the dashboard.",
             )
         course = ctx.course
         if course is not None and ctx.course_state:
@@ -441,7 +441,7 @@ class SessionEngine:
         )
 
     def _handle_reconnect(self, ctx: SessionContext, pick: Pick, *, now: datetime) -> None:
-        """SP-AC-5. One reconnect message per token failure, not one a day."""
+        """SP-AC-5. One reconnect message per connection failure, not one a day."""
         if not pick.reconnect:
             return
         self._say(ctx, say.CALENDAR_RECONNECT)

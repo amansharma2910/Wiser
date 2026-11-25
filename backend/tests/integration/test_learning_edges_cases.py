@@ -13,10 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from wiser.calendar.tokens import TokenCipher
 from wiser.memory.base import MemoryUnavailableError
 from wiser.models import MessageReason, OutboundMessage, RunOutcome, TaskSlot
-from wiser.repository import save_calendar_connection
 from wiser.sender.service import Sender
 from wiser.telemetry.base import Event
 from wiser.worker.handler import Handler
@@ -40,12 +38,13 @@ from support.sessions import (
 pytestmark = pytest.mark.integration
 
 NIGHT = datetime(2026, 11, 19, 2, 0, tzinfo=UTC)
-KEY = TokenCipher.generate_key()
 
 
 @pytest.fixture
 def keyed_settings(settings):
-    return settings.model_copy(update={"token_encryption_key": KEY})
+    """Named for its Phase 3 role; since ADR 0023 there is no key to set,
+    and a connected calendar is a Composio account reference on the row."""
+    return settings
 
 
 @pytest.fixture
@@ -69,15 +68,17 @@ def worker(
     )
 
 
-async def connect_calendar(db, clock, token="refresh-1") -> None:  # noqa: S107  a fake token
-    async with db.transaction() as conn:
-        await save_calendar_connection(
-            conn,
-            ciphertext=TokenCipher(KEY).encrypt(token),
-            scope="freebusy",
-            user_type="personal",
-            now=clock.now(),
-        )
+async def connect_calendar(db, clock, token="ca_connected_1") -> None:  # noqa: S107  an id
+    """A connection Composio holds (ADR 0023): the row keeps only its ids."""
+    await db.execute(
+        """
+        insert into calendar_connections (
+            id, provider, connected_account_id, composio_user_id, connected_at
+        ) values (1, 'composio', $1, 'wiser-learner', $2)
+        """,
+        token,
+        clock.now(),
+    )
 
 
 # ------------------------------------------------------ SE-AC-16, ADR 0014

@@ -1,14 +1,11 @@
 """The calendar adapter interface.
 
-ADR 0015: free and busy times only, from Google Calendar, hand-rolled on
-httpx. No Google type crosses this boundary (slot-picker M11), so the slot
-picker reads busy blocks and nothing else, and an import-linter contract keeps
-the vendor module out of the processing core.
-
-The refresh token is passed per call rather than held by the adapter. It
-lives encrypted in Postgres (ADR 0015 decision 4) and is decrypted by the
-slot picker for the one call that needs it, so no long-lived object carries
-the plaintext.
+Free and busy times only (ADR 0015 decisions 5 to 7, which stand). Since ADR
+0023 the connection is held by Composio: Wiser stores a connection reference
+and no Google token, and passes that reference per call. No vendor type
+crosses this boundary (slot-picker M11), so the slot picker reads busy blocks
+and nothing else, and an import-linter contract keeps the vendor module out
+of the processing core.
 """
 
 from __future__ import annotations
@@ -16,9 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
-
-# ADR 0015 decision 2. The narrowest scope that authorises freebusy.query.
-FREEBUSY_SCOPE = "https://www.googleapis.com/auth/calendar.freebusy"
 
 
 @dataclass(frozen=True)
@@ -38,23 +32,33 @@ class CalendarTimeoutError(CalendarError):
 
 
 class CalendarAuthError(CalendarError):
-    """The refresh token is revoked, expired or otherwise refused. Retrying
+    """The connection is revoked, expired or otherwise refused. Retrying
     cannot help; the learner is asked once to reconnect (slot-picker M10)."""
+
+
+@dataclass(frozen=True)
+class CalendarConnection:
+    """ADR 0023 decision 1. A reference to a connection Composio holds."""
+
+    account_id: str
+    user_id: str
 
 
 @runtime_checkable
 class CalendarAdapter(Protocol):
     name: str
 
-    async def busy(self, *, refresh_token: str, start: datetime, end: datetime) -> list[BusyBlock]:
+    async def busy(
+        self, *, connection: CalendarConnection, start: datetime, end: datetime
+    ) -> list[BusyBlock]:
         """Busy blocks on the primary calendar between two instants.
 
         Raises CalendarTimeoutError, CalendarAuthError or CalendarError.
         """
         ...
 
-    async def revoke(self, *, refresh_token: str) -> None:
-        """Revoke the token at Google. Raises CalendarError on failure."""
+    async def revoke(self, *, connection: CalendarConnection) -> None:
+        """Revoke and delete the connection. Raises CalendarError on failure."""
         ...
 
     async def close(self) -> None: ...

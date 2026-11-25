@@ -20,6 +20,7 @@ from typing import Any
 
 from wiser.alerts.base import AlertSender
 from wiser.alerts.service import Alerter
+from wiser.calendar.actions import CalendarActions
 from wiser.calendar.base import CalendarAdapter
 from wiser.clock import Clock
 from wiser.config import Settings, get_settings
@@ -194,7 +195,17 @@ async def build_runtime(
             alerter=alerter,
         )
         runtime.settings_owner = SettingsOwner(
-            settings=settings, live=runtime.live, telemetry=telemetry, clock=clock
+            settings=settings,
+            live=runtime.live,
+            telemetry=telemetry,
+            clock=clock,
+            calendar=CalendarActions(
+                adapter=runtime.calendar,
+                db=db,
+                telemetry=telemetry,
+                alerter=alerter,
+                user_id=settings.composio_user_id,
+            ),
         )
     return runtime
 

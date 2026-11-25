@@ -44,7 +44,7 @@ GRADING_DELAYED = (
 )
 CALENDAR_RECONNECT = (
     "I cannot read your calendar any more, so check-ins are using the fixed time for now. "
-    "Run wiser connect-calendar to reconnect it."
+    "Reconnect it from the settings page of your Wiser dashboard."
 )
 
 

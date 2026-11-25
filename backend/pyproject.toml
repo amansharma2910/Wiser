@@ -212,7 +212,7 @@ source_modules = [
     "wiser.replan",
     "wiser.verifier",
 ]
-forbidden_modules = ["wiser.calendar.google"]
+forbidden_modules = ["wiser.calendar.composio"]
 
 [[tool.importlinter.contracts]]
 name = "ML-AC-10: the processing core never imports the memory vendor"

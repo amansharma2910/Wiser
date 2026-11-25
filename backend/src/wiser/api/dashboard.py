@@ -511,14 +511,18 @@ def dashboard_router(
         }
 
     if calendar is not None:
-        calendar.register(router, linked=linked)
+        calendar.register(router, linked=linked, clock=clock)
 
     return router
 
 
 def build_dashboard_router(settings: Settings, *, db: Database, clock: Clock, telemetry):
     """ADR 0022 and P5-AC-5. Without Supabase settings the routes exist but
-    answer 503, so a deployment without a dashboard stays a working agent."""
+    answer 503, so a deployment without a dashboard stays a working agent.
+    Without a Composio key the calendar reads as unavailable (ADR 0023)."""
+    from wiser.calendar.actions import CalendarRoutes
+    from wiser.factories import build_calendar_adapter
+
     verifier = None
     if settings.supabase_url and settings.dashboard_email:
         verifier = SupabaseVerifier(
@@ -528,6 +532,17 @@ def build_dashboard_router(settings: Settings, *, db: Database, clock: Clock, te
         )
     else:
         log.warning("no Supabase settings configured; the dashboard API answers 503")
+    calendar = CalendarRoutes(
+        adapter=build_calendar_adapter(settings),
+        db=db,
+        telemetry=telemetry,
+        user_id=settings.composio_user_id,
+    )
     return dashboard_router(
-        db=db, settings=settings, clock=clock, telemetry=telemetry, verifier=verifier
+        db=db,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        verifier=verifier,
+        calendar=calendar,
     )

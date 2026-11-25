@@ -253,18 +253,11 @@ class Settings(BaseSettings):
     # PRD section 5.3: the weekly re-plan. A week is 7 active days (ADR 0019).
     replan_interval_days: int = 7
 
-    # Vendors. Hosted mem0 (ADR 0013) and Google Calendar (ADR 0015), both
-    # hand-rolled on httpx. An empty key logs CRITICAL at startup and the
-    # session engine degrades to topic-keyed recall and the fixed slot.
+    # Vendors. Hosted mem0 (ADR 0013), hand-rolled on httpx. An empty key
+    # logs CRITICAL at startup and recall degrades to topic-keyed Postgres.
+    # The calendar moved to Composio with ADR 0023 (Phase 5 settings below).
     mem0_api_key: str = ""
     mem0_base_url: str = "https://api.mem0.ai"
-    google_client_id: str = ""
-    google_client_secret: str = ""
-    google_oauth_base_url: str = "https://oauth2.googleapis.com"
-    google_auth_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
-    google_calendar_base_url: str = "https://www.googleapis.com/calendar/v3"
-    # A Fernet key. Losing it means reconnecting the calendar once (SP-AC-5).
-    token_encryption_key: str = ""
 
     # -------------------------------------- ADR 0006 Part 6, parameters 49-59
     # Phase 5. Parameters 49 to 51 and 53 accepted with the voice-answers

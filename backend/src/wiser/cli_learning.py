@@ -3,7 +3,8 @@
 A composition root like wiser.cli: it may construct the Google adapter
 directly, which the processing core may not (slot-picker M11).
 
-* ``connect-calendar`` and ``disconnect-calendar``: slot-picker M7, ADR 0015.
+* The calendar is connected from the dashboard since ADR 0023, so the
+  ``connect-calendar`` and ``disconnect-calendar`` commands are gone.
 * ``next-slots``: slot-picker S2, the next seven picks with their source.
 * ``grade-eval``: quiz-engine S3, a Must since qa-mode, and the release gate
   QE-AC-12 (17 of 20 hand-labelled answers in agreement).
@@ -20,9 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from wiser.calendar.base import FREEBUSY_SCOPE, CalendarError
-from wiser.calendar.google import GoogleCalendarAdapter, run_loopback_flow
-from wiser.calendar.tokens import TokenCipher, TokenCipherError
+from wiser.calendar.base import CalendarConnection, CalendarError
 from wiser.models import (
     CourseRecord,
     CourseStatus,
@@ -33,18 +32,15 @@ from wiser.models import (
 )
 from wiser.repository import (
     calendar_connection,
-    delete_calendar_connection,
     insert_telegram_event,
     live_course,
     open_learning_session,
-    save_calendar_connection,
     scope_spend,
 )
 from wiser.scheduler.service import Scheduler
 from wiser.session import prompts as session_prompts
 from wiser.session.schemas import GradeResult
 from wiser.session.slots import SlotPicker
-from wiser.telemetry.base import Event
 from wiser.worker.handler import Handler
 from wiser.worker.service import Worker
 
@@ -53,63 +49,6 @@ AGREEMENT_GATE = 17
 # Voice-answers M15 and VA-AC-18: the ten spoken items, gate 8 of 10, the
 # Phase 4 small-sample deviation from the PRD's 85 percent.
 SPOKEN_AGREEMENT_GATE = 8
-
-
-async def cmd_connect_calendar(args: argparse.Namespace, runtime) -> int:
-    settings = runtime.settings
-    if not (settings.google_client_id and settings.google_client_secret):
-        print("Set WISER_GOOGLE_CLIENT_ID and WISER_GOOGLE_CLIENT_SECRET first.")
-        return 1
-    try:
-        cipher = TokenCipher(settings.token_encryption_key)
-    except TokenCipherError as exc:
-        print(f"{exc}. Generate one with: wiser connect-calendar --generate-key")
-        return 1
-    print("Opening Google's consent screen. Grant access to your free and busy times only.")
-    try:
-        token = await run_loopback_flow(settings)
-    except CalendarError as exc:
-        print(f"Not connected: {exc}")
-        return 1
-    async with runtime.db.transaction() as conn:
-        await save_calendar_connection(
-            conn,
-            ciphertext=cipher.encrypt(token),
-            scope=FREEBUSY_SCOPE,
-            user_type=args.user_type,
-            now=runtime.clock.now(),
-        )
-    runtime.telemetry.emit(Event.CALENDAR_CONNECTED, {"user_type": args.user_type})
-    print("Calendar connected. Check-ins will use your free time from the next pick.")
-    return 0
-
-
-async def cmd_disconnect_calendar(args: argparse.Namespace, runtime) -> int:
-    """SP-AC-13. Revoked at Google and deleted here. A revoke that fails,
-    for example on a token Google already revoked, still deletes the row:
-    leaving a dead token behind would only trigger a reconnect message."""
-    settings = runtime.settings
-    async with runtime.db.acquire() as conn:
-        row = await calendar_connection(conn)
-    if row is None:
-        print("No calendar is connected.")
-        return 0
-    try:
-        token = TokenCipher(settings.token_encryption_key).decrypt(row["token_ciphertext"])
-        adapter = GoogleCalendarAdapter(settings)
-        try:
-            await adapter.revoke(refresh_token=token)
-        finally:
-            await adapter.close()
-    except (TokenCipherError, CalendarError, ValueError) as exc:
-        print(
-            f"Could not revoke at Google ({type(exc).__name__}); deleting the local token anyway."
-        )
-    async with runtime.db.transaction() as conn:
-        await delete_calendar_connection(conn)
-    runtime.telemetry.emit(Event.CALENDAR_DISCONNECTED, {"reason": "command"})
-    print("Calendar disconnected. Check-ins use the fixed slot.")
-    return 0
 
 
 async def cmd_dev_seed_progress(args: argparse.Namespace, runtime) -> int:
@@ -145,12 +84,47 @@ async def cmd_next_slots(args: argparse.Namespace, runtime) -> int:
         calendar=runtime.calendar,
     )
     today = runtime.clock.now().astimezone(runtime.settings.tz).date()
+    if args.record_fixture:
+        return await _record_fixture(runtime, today + timedelta(days=1), Path(args.record_fixture))
     for offset in range(1, 8):
         day = today + timedelta(days=offset)
         pick = await picker.pick_on(course, day, purpose="next")
         local = pick.at.astimezone(runtime.settings.tz)
         why = "" if pick.reason == "none" else f" ({pick.reason.replace('_', ' ')})"
         print(f"{local:%a %d %b %H:%M}  {pick.source}{why}")
+    return 0
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
+async def _record_fixture(runtime, day: date, path: Path) -> int:
+    """DA-AC-19. A real Composio payload for the contract test, with the
+    account identifiers redacted. Only busy start and end times are in it."""
+    calendar = runtime.calendar
+    if calendar is None or not hasattr(calendar, "raw_free_busy"):
+        print("No Composio calendar is configured.")
+        return 2
+    async with runtime.db.acquire() as conn:
+        row = await calendar_connection(conn)
+    if row is None or not row["connected_account_id"]:
+        print("The calendar is not connected. Connect it from the dashboard first.")
+        return 2
+    connection = CalendarConnection(
+        account_id=row["connected_account_id"],
+        user_id=row["composio_user_id"] or runtime.settings.composio_user_id,
+    )
+    tz = runtime.settings.tz
+    start = datetime.combine(day, runtime.settings.checkin_window_start, tzinfo=tz)
+    end = datetime.combine(day, runtime.settings.checkin_window_end, tzinfo=tz)
+    try:
+        body = await calendar.raw_free_busy(connection=connection, start=start, end=end)
+    except CalendarError as exc:
+        print(f"The free and busy query failed: {exc}")
+        return 1
+    _write(path, json.dumps(body, indent=2) + "\n")
+    print(f"Wrote {path}")
     return 0
 
 
@@ -284,19 +258,13 @@ def _stand_in_course(minutes: int) -> CourseRecord:
 
 
 def register(sub) -> dict:
-    connect = sub.add_parser("connect-calendar", help="connect Google Calendar free and busy")
-    connect.add_argument(
-        "--user-type",
-        default="personal",
-        choices=["personal", "external_production"],
-        help="which OAuth app type ADR 0015 allowed when the client was created",
-    )
-    connect.add_argument(
-        "--generate-key", action="store_true", help="print a new WISER_TOKEN_ENCRYPTION_KEY"
-    )
-    sub.add_parser("disconnect-calendar", help="revoke and delete the calendar token")
     slots = sub.add_parser("next-slots", help="the next seven check-in picks and their source")
     slots.add_argument("--minutes", type=int, default=30, help="used when no course is live")
+    slots.add_argument(
+        "--record-fixture",
+        default=None,
+        help="write tomorrow's raw free and busy response, ids redacted, to this path (DA-AC-19)",
+    )
     grade = sub.add_parser("grade-eval", help="run the labelled grading set through the grader")
     grade.add_argument("--set", default=None, help=f"defaults to {GRADING_SET}")
     grade.add_argument("--ceiling", type=float, default=1.0, help="USD cap for one run")
@@ -315,8 +283,6 @@ def register(sub) -> dict:
     seed.add_argument("--band", default="wrong", choices=["correct", "partial", "wrong"])
     return {
         "dev-seed-progress": (cmd_dev_seed_progress, False),
-        "connect-calendar": (cmd_connect_calendar, False),
-        "disconnect-calendar": (cmd_disconnect_calendar, False),
         "next-slots": (cmd_next_slots, True),
         "grade-eval": (cmd_grade_eval, True),
         "run-session": (cmd_run_session, True),

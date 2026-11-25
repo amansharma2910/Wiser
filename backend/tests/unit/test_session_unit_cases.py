@@ -13,7 +13,6 @@ import pytest
 from pydantic import ValidationError
 
 from wiser.calendar.base import BusyBlock
-from wiser.calendar.tokens import TokenCipher, TokenCipherError
 from wiser.clock import ManualClock, OffsetClock
 from wiser.config import Settings
 from wiser.models import GradeBand, ReviewState
@@ -390,25 +389,6 @@ class TestCourseFileEntries:
     def test_a_damaged_marker_is_refused(self, damaged):
         with pytest.raises(entries.EntryError):
             entries.upsert(self.BASE + damaged, kind="session", key="9", body="x")
-
-
-class TestTheTokenCipher:
-    """SP-AC-10. Ciphertext at rest, and a rotated key reads as disconnected."""
-
-    def test_round_trip_and_no_plaintext(self):
-        cipher = TokenCipher(TokenCipher.generate_key())
-        stored = cipher.encrypt("1//refresh-token-value")
-        assert b"refresh-token-value" not in stored
-        assert cipher.decrypt(stored) == "1//refresh-token-value"
-
-    def test_a_different_key_does_not_decrypt(self):
-        stored = TokenCipher(TokenCipher.generate_key()).encrypt("token")
-        with pytest.raises(TokenCipherError):
-            TokenCipher(TokenCipher.generate_key()).decrypt(stored)
-
-    def test_no_key_is_an_error(self):
-        with pytest.raises(TokenCipherError):
-            TokenCipher("")
 
 
 class TestFactRedaction:

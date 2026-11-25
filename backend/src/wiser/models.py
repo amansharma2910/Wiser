@@ -254,6 +254,11 @@ class DomainOp(StrEnum):
     RECOMPUTE_HELD = "recompute_held"
     REPICK_TIMER = "repick_timer"
     SAVE_LINK_CODE = "save_link_code"
+    # Phase 5, ADR 0023. The calendar connection, written by the worker.
+    CALENDAR_PENDING = "calendar_pending"
+    CALENDAR_CONNECTED = "calendar_connected"
+    CALENDAR_PENDING_CLEARED = "calendar_pending_cleared"
+    CALENDAR_REMOVED = "calendar_removed"
 
 
 @dataclass(frozen=True)

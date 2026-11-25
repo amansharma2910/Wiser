@@ -27,7 +27,7 @@ from wiser.alerts.base import AlertSender, NullAlertSender
 from wiser.alerts.resend import ResendAlertSender
 from wiser.alerts.service import Alerter
 from wiser.calendar.base import CalendarAdapter
-from wiser.calendar.google import GoogleCalendarAdapter
+from wiser.calendar.composio import ComposioCalendarAdapter
 from wiser.channels.base import ChannelAdapter
 from wiser.channels.fake import FakeChannelAdapter
 from wiser.channels.telegram import TelegramAdapter
@@ -206,12 +206,17 @@ def build_planner(
 
 
 def build_calendar_adapter(settings: Settings) -> CalendarAdapter | None:
-    """ADR 0015. No client configured means no calendar, and every check-in
-    uses the fixed slot (PRD decision 4). That is a supported mode, not a
-    fault, so it is logged at info rather than CRITICAL."""
-    if settings.google_client_id and settings.google_client_secret:
-        return GoogleCalendarAdapter(settings)
-    log.info("no Google OAuth client configured; check-ins use the fixed slot")
+    """ADR 0023 and P5-AC-5. No Composio key means no calendar, and every
+    check-in uses the fixed slot (PRD decision 4). That is a supported mode,
+    not a fault, so it is logged at info rather than CRITICAL."""
+    if settings.composio_api_key:
+        return ComposioCalendarAdapter(
+            settings.composio_api_key,
+            auth_config_id=settings.composio_auth_config_id,
+            base_url=settings.composio_base_url,
+            timeout=settings.calendar_timeout_seconds,
+        )
+    log.info("no Composio key configured; check-ins use the fixed slot")
     return None
 
 
