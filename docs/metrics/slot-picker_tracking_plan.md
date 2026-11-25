@@ -87,7 +87,7 @@ The review answers:
    fixed-slot ones? If not, is the calendar worth keeping?
 2. Did the connection survive the whole course?
 3. What share of fallbacks were a busy calendar, and what share a fault?
-4. Added 2026-11-25: how often did C1 move a check-in (`deferred_days` above 0), and were moved check-ins started within 3 hours at least as often as the rest? If not, turn parameter 62 off.
+4. Added 2026-11-25: how often did C1 move a check-in (`deferred_days` above 0), and were moved check-ins started within 3 hours at least as often as the rest? Parameter 62 is off by default (user, 2026-11-25), so this applies only if it was turned on; if moved check-ins were not started more often, turn it off again.
 
 ## 8. Instrumentation Gate
 

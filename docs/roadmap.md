@@ -508,14 +508,19 @@ unscheduled.
     (per-provider counter) and C1 (Exa short circuit); slot-picker C1 (least
     busy day) and C2 (calendars that count as busy). An audit mapped every
     Must and criterion to code and tests; every blocking criterion now has an
-    automated test except those the plans assign to manual tests (VA-AC-17,
+    automated test, per the three test forks' reports and the spot checks
+    after them, except those the plans assign to manual tests (VA-AC-17,
     VA-AC-18, DA-AC-19, SF-AC-15). Advisory criteria still without an
     automated test: VA-AC-6 (a lapsed request), VA-AC-16 (a mixed voice and
     typed batch) and DA-AC-21 (look, manual test 42). The test telemetry now
     keeps unscrubbed properties, so content-free assertions can fail.
-    **Changed behaviour to know:** SP-AC-7 is scoped to no calendar or
-    parameter 62 off, because C1 can move a check-in to a later, less busy
-    day; SP-AC-11 now allows the list-calendars tool for C2; an Exa error
+    **Decisions taken with the user at the end:** parameters 60 and 61 kept
+    (3 Exa errors, 10 minutes); parameter 62, slot-picker C1, **off by
+    default**, because a check on repeated moves showed they compound (at 5
+    days a week, 9 check-ins in 28 days instead of 20 in the worst case), so
+    SP-AC-7 holds as written by default; the verifier's "no alternative
+    found" after an Exa error and an empty Octen answer kept.
+    **Changed behaviour to know:** SP-AC-11 now allows the list-calendars tool for C2; an Exa error
     followed by an empty Octen answer now reformulates (SF-AC-7) and, in the
     verifier, ends as "no alternative found" rather than a timer retry.
     **Implementation notes recorded in the feature docs:** the timezone fold
@@ -535,9 +540,6 @@ unscheduled.
     - Manual tests 37 to 50, starting test 44 Part A on day one for the
       8-day Composio gate, with the Phase 1 to 4 prerequisites still open
       (items 1 to 8, 14 and 15).
-    - The user reviews ADR 0006 parameters 60 to 62 (short circuit after 3
-      Exa errors for 10 minutes; least busy day on), chosen during
-      implementation as recommended defaults.
     - Interview-mode corrects two PRD passages the approved plans overtook:
       Octen for content extraction (PRD 6.1 and 9.1; a Won't in the
       search-fallback plan) and voice as a fourth quiz format (PRD 5.3 and
@@ -659,8 +661,9 @@ unscheduled.
   picker's least busy day and calendar choice; and the dashboard's local
   development fakes (M17). An audit against the four plans found one blocking
   criterion failing (SF-AC-7, fixed) and blocking criteria without full
-  tests, now covered. 1204 tests pass. ADR 0006 parameters 60 to 62 await the
-  user's review.
+  tests, now covered. 1204 tests pass. Parameters 60 and 61 kept; 62
+  (slot-picker C1) set off by default after repeated moves were shown to cost
+  pace.
 
 - 2026-11-25: Phase 5 built on `feat/surfaces`: voice answers, the settings
   record and settings owner, the dashboard API and front end with Supabase

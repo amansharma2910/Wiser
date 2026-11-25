@@ -277,7 +277,9 @@ class Settings(BaseSettings):
     # Phase 5 Should and Could items, built 2026-11-25 (ADR 0006 Part 6).
     search_circuit_failures: int = 3  # 60, search-fallback C1; 0 turns it off
     search_circuit_minutes: int = 10  # 61
-    slot_prefer_least_busy: bool = True  # 62, slot-picker C1
+    # 62, slot-picker C1. Off by default (user, 2026-11-25): each move to a
+    # later day costs pace, see ADR 0015's amendment.
+    slot_prefer_least_busy: bool = False
 
     # Phase 5 vendors, every one optional at startup (P5-AC-5).
     # ElevenLabs speech to text (ADR 0021).

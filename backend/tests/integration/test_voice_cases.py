@@ -8,6 +8,7 @@ speech adapter and the channel's download are fakes, scripted per test.
 
 from __future__ import annotations
 
+import logging
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -383,8 +384,10 @@ class TestCase21ContentFree:
     """VA-AC-15: voice telemetry carries duration and confidence only."""
 
     async def test_no_voice_event_carries_content(
-        self, worker, db, clock, settings, model_client, search_adapter, speech, telemetry
-    ):
+        self, worker, db, clock, settings, model_client, search_adapter, speech, telemetry,
+        caplog,
+    ):  # fmt: skip
+        caplog.set_level(logging.DEBUG)
         await open_question(worker, db, clock, settings, model_client, search_adapter)
         speech.say("mumble", confidence=0.1)
         await speak(worker, db, clock, settings)
@@ -398,6 +401,12 @@ class TestCase21ContentFree:
                 assert not set(properties) & FORBIDDEN_PROPERTIES, (name, properties)
         received = telemetry.properties_for(Event.ANSWER_RECEIVED)
         assert received[-1]["modality"] == "spoken"
+        # VA-AC-15's log half: no transcript and no file id in any log line.
+        assert caplog.records, "the capture saw Wiser's logs"
+        for text in ("mumble", "voice-2"):
+            assert text not in caplog.text, text
+            for record in caplog.records:
+                assert text not in str(record.__dict__), (text, record.getMessage())
 
 
 # ------------------------------------------------------------------------------

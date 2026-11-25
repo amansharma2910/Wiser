@@ -18,8 +18,8 @@ calendar, or whenever the calendar cannot answer, it uses the fixed slot
 (19:00 by default), so the course never waits on the calendar (PRD decision
 4). Study days come from the course's active days per week as a rolling
 seven-day quota; with a calendar and fewer than seven study days, the next
-check-in may move to a less busy day that keeps the coming week's count
-(C1). When a check-in fires, the slot is re-checked and moved later that day
+check-in can be set to move to a less busy day (C1, off by default because
+moves cost pace). When a check-in fires, the slot is re-checked and moved later that day
 if it has become busy. The learner chooses on the dashboard which of their
 calendars count as busy; the primary one by default (C2).
 
@@ -59,8 +59,11 @@ dashboard, and a change re-picks the next pending check-in.
   days from the quota's day as many check-ins as starting on time. One
   `_busy_between` call covers all candidates; `least_busy_day` takes the one
   with least busy minutes in its window and a free fit, earliest on a tie.
-  A course studied daily, any calendar failure, or parameter 62 off keeps the
-  quota's day. `slot_picked` carries `deferred_days`. The first check-in,
+  A course studied daily, any calendar failure, or parameter 62 off (the
+  default, user 2026-11-25) keeps the quota's day. The candidate rule protects
+  one decision, not the pace: moves compound, and at 5 days a week a calendar
+  that always favours the later day leaves 9 check-ins in 28 days instead of
+  20. `slot_picked` carries `deferred_days`. The first check-in,
   snoozes and re-checks are unchanged.
 - **The calendars counted (C2).** `calendar_connections.busy_calendars`
   (migration 0007) holds the chosen ids, null meaning the primary calendar.
@@ -128,10 +131,8 @@ docs/metrics/slot-picker_tracking_plan.md (amended for v2); `fallback_reason`
 1. **The slot function takes no quiet-hours input.** The shared validator
    guarantees the window lies outside quiet hours, so a pick inside the
    window cannot fall inside them.
-2. **SP-AC-7 is scoped.** With C1 moving a check-in later, the trailing
-   seven days ending on the skipped day can hold one fewer check-in than the
-   active days; the seven days from the quota's day never do. The criterion
-   holds as written with no calendar or with parameter 62 off.
+2. **SP-AC-7 is scoped.** It holds as written with no calendar or with
+   parameter 62 off, the default. With C1 turned on, moves cost pace.
 
 ## Pointers for Developers
 

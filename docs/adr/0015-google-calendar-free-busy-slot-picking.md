@@ -148,9 +148,14 @@ calendar connected and fewer than seven study days a week, the next check-in
 (not the first, a snooze or a re-check) may move from the quota's next study
 day to a later one that is less busy. A later day is a candidate only if, with
 every following check-in as early as the quota allows, the seven days from
-the quota's day still hold as many check-ins as starting on time would, so
-the learner's weekly pace is never given up. Candidates run at most 7 minus
-the active days ahead. One free and busy call covers every candidate; the day
-with the least busy time inside the window and a free fit wins, the earliest
-on a tie. Any calendar failure keeps the quota's day. ADR 0006 parameter 62
-turns it off.
+the quota's day still hold as many check-ins as starting on time would.
+Candidates run at most 7 minus the active days ahead. One free and busy call
+covers every candidate; the day with the least busy time inside the window
+and a free fit wins, the earliest on a tie. Any calendar failure keeps the
+quota's day.
+
+**Correction, the same day.** The candidate rule protects one decision, not
+the pace: each move restarts the quota from a later day, so repeated moves
+compound. Simulated over 28 days with the calendar always favouring the later day, a 5-day-a-week course gets 9 check-ins instead of 20. Under a rolling quota no move is free, so C1 is a trade of
+pace for convenience. The user set ADR 0006 parameter 62 **off by default**;
+an operator who turns it on accepts that cost.

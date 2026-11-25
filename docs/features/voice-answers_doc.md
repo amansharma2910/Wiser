@@ -47,7 +47,9 @@ The webhook and polling paths are unchanged: they still only persist.
    course"). Spend so far plus this note's estimated cost must stay under
    that scope's ceiling.
 5. The run's voice budget (parameter 59, 60 s shared by every voice event in
-   the batch).
+   the batch). `VoiceRun` reads elapsed time from an injectable monotonic
+   source (`VoiceStage(monotonic=...)`, `time.monotonic` by default), so a
+   test can spend it.
 6. Download through `ChannelAdapter.download_voice`, then transcription with
    one retry on a transient error.
 7. One `model_calls` row on the `transcribe` slot, priced at duration times

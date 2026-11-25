@@ -818,9 +818,18 @@ search-fallback_doc.md; the slot-picker doc covers the Composio move.
   worker's own re-pick over a read-only overlay; a read-only course log; a
   `search_calls` ledger counting provider calls for the health view; an
   in-memory short circuit that skips Exa for 10 minutes after 3 errors in a
-  row; the slot picker moving a check-in to a less busy day only when the
-  coming week keeps its count; and a learner's choice of busy calendars,
-  stored as ids on the connection row.
+  row; the slot picker able to move a check-in to a less busy day (off by
+  default, because moves cost pace); and a learner's choice of busy
+  calendars, stored as ids on the connection row.
+- **Then, from an audit of the four plans:** a dev-only
+  `WISER_DASHBOARD_FAKES` switch (refused in production) that gives the API a
+  fixed-token verifier and a fake calendar for local development (dashboard
+  M17); a startup line from each entrypoint saying whether the settings
+  holder is shared by one process (`settings_record.record_single_process`);
+  an injectable time source for the voice run budget; and secret scan rules
+  that catch prefixed key names and unquoted `.env` lines. The test
+  telemetry keeps unscrubbed properties (`MemoryTelemetry.raw`), so a
+  content-free assertion can fail.
 
 ### What Phase 3 inherited
 

@@ -1161,11 +1161,11 @@ Use a live course with at least two completed sessions.
 | 3 | Tick the second calendar and click "Save calendars" | "Saved" within a few seconds. Send `/status`: the next check-in now avoids the event |
 | 4 | Run `select busy_calendars from calendar_connections;` | The primary alias and the second calendar's id |
 | 5 | Run `docker compose logs app \| grep -i "<the second calendar's id>"` | No match: ids are never logged |
-| 6 | After the next session, with the following day heavily booked and the day after free, run `wiser next-slots` | The next check-in may land on the freer day, but `/status` over the coming week shows as many check-ins as before |
-| 7 | Set `WISER_SLOT_PREFER_LEAST_BUSY=false`, restart, and run `wiser next-slots` | The next check-in is back on the quota's day |
+| 6 | With the following day heavily booked and the day after free, run `wiser next-slots` | The next check-in is on the quota's day: C1 is off by default |
+| 7 | Set `WISER_SLOT_PREFER_LEAST_BUSY=true`, restart, and run `wiser next-slots` | The next check-in may move to the freer day. Set it back to false and restart |
 | 8 | Disconnect and reconnect the calendar | The list shows only the primary calendar ticked again |
 
-**Fails if:** a ticked calendar's busy time is ignored, OR an id or calendar name appears in logs or PostHog, OR a week loses a check-in to a moved day.
+**Fails if:** a ticked calendar's busy time is ignored, OR an id or calendar name appears in logs or PostHog, OR a check-in moves day with the setting off.
 
 ---
 

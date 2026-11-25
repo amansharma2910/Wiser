@@ -9,6 +9,7 @@ calendar and model adapters.
 
 from __future__ import annotations
 
+import logging
 import sys
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -394,9 +395,12 @@ class TestShortCircuit:
 
 
 class TestLeastBusyDays:
-    async def _course(self, worker, db, clock, settings, model_client, search_adapter, days):
+    async def _course(
+        self, worker, db, clock, settings, model_client, search_adapter, days, on=True
+    ):
         await approve_course(worker, db, clock, settings, model_client, search_adapter)
         await db.execute("update courses set active_days = $1", days)
+        settings.slot_prefer_least_busy = on
         from wiser.repository import live_course
 
         async with db.acquire() as conn:
@@ -444,13 +448,15 @@ class TestLeastBusyDays:
         )
         assert pick.at.date() == first
 
-    async def test_the_parameter_turns_it_off(
+    async def test_it_is_off_by_default(
         self, worker, db, clock, settings, model_client, search_adapter, calendar_adapter,
         slot_picker,
     ):  # fmt: skip
-        course = await self._course(worker, db, clock, settings, model_client, search_adapter, 5)
+        assert settings.slot_prefer_least_busy is False, "off by default (user, 2026-11-25)"
+        course = await self._course(
+            worker, db, clock, settings, model_client, search_adapter, 5, on=False
+        )
         await connect(db)
-        settings.slot_prefer_least_busy = False
         first = clock.now().date() + timedelta(days=1)
         self._busy(calendar_adapter, first, 18, 20)
         pick = await slot_picker.next_checkin(course, now=clock.now(), purpose="next")
@@ -465,8 +471,9 @@ class TestBusyCalendars:
 
     async def test_a_chosen_calendar_counts_as_busy_and_re_picks(
         self, api, worker, db, clock, settings, model_client, search_adapter, calendar_adapter,
-        telemetry,
+        telemetry, caplog,
     ):  # fmt: skip
+        caplog.set_level(logging.DEBUG)
         await connect(db)
         calendar_adapter.listed.append(self.TEAM)
         await approve_course(worker, db, clock, settings, model_client, search_adapter)
@@ -495,6 +502,14 @@ class TestBusyCalendars:
         assert after["due_at"].astimezone(UTC).time() >= time(20)
         [props] = telemetry.properties_for(Event.CALENDARS_CHOSEN)
         assert props == {"count": 2, "primary_included": True}
+        # SP-AC-18: no calendar id or name in what call sites emitted, before
+        # the scrub, nor in any log line.
+        for _, raw in telemetry.raw:
+            values = [str(value) for value in raw.values()]
+            assert not any("team@example.com" in value for value in values), raw
+            assert "Team" not in values, raw
+        assert caplog.records, "the capture saw Wiser's logs"
+        assert "team@example.com" not in caplog.text
         settings_view = (await api.get("/api/dashboard/settings", headers=GOOD)).json()
         assert settings_view["calendar"]["busy_calendars"] == 2
 
