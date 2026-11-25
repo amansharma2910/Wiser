@@ -499,7 +499,8 @@ unscheduled.
     figure PRD section 4 asks for), 97cb0f3 and a02c308 (tests for every
     blocking criterion an audit found untested or partly tested, the
     dashboard M17 local-development fakes, the startup single-process guard,
-    and a secret scan fix) and 881c0d7. 1204 tests pass and eleven import
+    and a secret scan fix), 881c0d7, and 09522aa (parameter 62 off by
+    default, as the user chose). 1204 tests pass and eleven import
     contracts hold. Not pushed or merged. The plans stay `approved` until
     release-mode.
     **Status against the plans:** every Must, Should and Could in the three
@@ -520,9 +521,10 @@ unscheduled.
     days a week, 9 check-ins in 28 days instead of 20 in the worst case), so
     SP-AC-7 holds as written by default; the verifier's "no alternative
     found" after an Exa error and an empty Octen answer kept.
-    **Changed behaviour to know:** SP-AC-11 now allows the list-calendars tool for C2; an Exa error
-    followed by an empty Octen answer now reformulates (SF-AC-7) and, in the
-    verifier, ends as "no alternative found" rather than a timer retry.
+    **Changed behaviour to know:** SP-AC-11 now allows the list-calendars
+    tool for C2; an Exa error followed by an empty Octen answer now
+    reformulates (SF-AC-7) and, in the verifier, ends as "no alternative
+    found" rather than a timer retry.
     **Implementation notes recorded in the feature docs:** the timezone fold
     runs on a `settings` timer at the local midnight; DA-AC-12's guard checks
     that only the settings record writes the live fields; the link code
