@@ -139,3 +139,25 @@ part of the decision.
 - Octen hits are fetched without Exa's contents endpoint, so pages the direct
   fetch cannot read (heavy scripts, some paywalls) are rejected where Exa
   might have extracted them.
+
+## Amendment, 2026-11-25: search-fallback S2 and C1
+
+Built at the user's request that every Phase 5 item be implemented.
+
+1. **Counter (S2).** Every provider call writes one `search_calls` row
+   (migration 0007): provider, fallback flag, outcome, hit count and latency,
+   never the query. Like the model ledger it commits in its own transaction;
+   unlike it, a failed write is logged and dropped, because research must not
+   fail for want of a counter. The health view and the dashboard strip show
+   the last 24 hours: calls served by Exa, served by Octen (an answer, with
+   hits or none), failed (an error from either), and how many were empty.
+2. **Short circuit (C1).** After parameter 60's count of consecutive Exa
+   errors, queries go straight to Octen for parameter 61's period. Empty
+   answers never count, and any Exa answer resets the count. While Exa is
+   skipped, Octen's error propagates, so the planner's and verifier's timer
+   retries run as before. After the period one query tries Exa again, and a
+   failure reopens the circuit at once. Without Octen, Exa is never skipped.
+   The state is in memory (one process, ADR 0002); a restart tries Exa.
+   `search_issued` and `search_completed` gain `short_circuit`, and opening
+   emits `search_circuit_opened`. This replaces decision 3's "no sticky
+   failover" for the duration of an outage.

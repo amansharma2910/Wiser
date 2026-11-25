@@ -257,16 +257,18 @@ this feature is proven by unit tests over constructed free and busy results.
 | SP-AC-4 | A failing calendar falls back | A calendar error, or no response within 5 seconds, gives the fixed slot for that pick and emits telemetry with the reason |
 | SP-AC-5 | A dead connection is announced once | **v2.** A revoked or expired connection, or an auth refusal from Composio, gives the fixed slot, exactly one reconnect message over five study days, and exactly one alert email |
 | SP-AC-6 | Never inside quiet hours, across daylight saving | No pick falls inside quiet hours, including on both daylight saving transition days in a timezone that has them |
-| SP-AC-7 | The weekly quota holds | At 5 active days a week, every trailing seven-day window over 28 days holds exactly 5 check-ins when nothing is held or paused. At 7, every day has one |
+| SP-AC-7 | The weekly quota holds | At 5 active days a week, every trailing seven-day window over 28 days holds exactly 5 check-ins when nothing is held or paused. At 7, every day has one. **Scoped 2026-11-25:** this holds with no calendar or with parameter 62 off. With C1 moving a check-in later, no trailing window ever holds more than 5, and the seven days from the quota's day keep their count (SP-AC-17) |
 | SP-AC-8 | Snooze finds a later slot or the next day | A snooze returns the next free fit later today, or the next study day's pick when none remains |
 | SP-AC-9 | Bad configuration refuses startup | A fixed slot inside quiet hours, a window overlapping quiet hours, and a window that does not contain the fixed slot each refuse startup with an error naming the setting |
 | SP-AC-10 | No token is held, and account responses are never kept | **v2.** No column holds a Google token. A Composio account response containing token fields appears in no log line, no telemetry property and no `pg_dump` output |
-| SP-AC-11 | Only the free and busy tool is called | **v2.** The adapter executes `GOOGLECALENDAR_FREE_BUSY_QUERY` and no other Composio tool. The scope narrowing this criterion guarded in v1 is replaced by ADR 0023's accepted wider grant |
+| SP-AC-11 | Only the free and busy tool is called | **v2.** The adapter executes `GOOGLECALENDAR_FREE_BUSY_QUERY` and no other Composio tool, except `GOOGLECALENDAR_LIST_CALENDARS` for C2's choice since 2026-11-25. The scope narrowing this criterion guarded in v1 is replaced by ADR 0023's accepted wider grant |
 | SP-AC-12 | Only availability is read | **v2.** Only busy `start` and `end` values are read from the tool's response. No event fields are requested or stored |
 | SP-AC-13 | Disconnect leaves nothing | **v2.** Disconnecting from the dashboard clears the identifiers, then revokes and deletes the connection at Composio. Picks return to the fixed slot. A failed remote call still clears the local row and alerts once |
 | SP-AC-14 | The vendor stays behind its port, and the suite is offline | The import contract holds, and the suite passes with no Composio credentials (v2) |
 | SP-AC-15 | A slot that became busy moves | At fire time, a slot that is now busy moves to the next free fit that day, or proceeds if none exists. A re-check that errors or exceeds 5 seconds proceeds at the planned slot. A moved check-in is never moved into quiet hours. Blocking since S1's promotion on 2026-11-21 |
 | SP-AC-16 | `wiser next-slots` explains itself | It prints the next seven picks, each with its source. Advisory |
+| SP-AC-17 | A less busy day takes the check-in, never at the cost of the week | **Added 2026-11-25 (C1).** With a calendar connected and fewer than 7 active days, the next check-in moves to the least busy candidate day with a free fit, the earliest on a tie, where candidates keep the coming week's count of check-ins. One calendar call covers every candidate. A course studied daily, a calendar failure, or parameter 62 off keeps the quota's day. The first check-in, a snooze and a re-check are unchanged. Advisory |
+| SP-AC-18 | The learner chooses which calendars count | **Added 2026-11-25 (C2).** The dashboard lists the connection's calendars live, primary selected by default. Only listed ids, at least one, can be chosen; the worker stores them for the connected account and re-picks the next check-in. One free and busy call covers every chosen calendar; one Google cannot read is free with a warning, all failing is a calendar error. A new connection resets to the primary calendar. No calendar id or name reaches telemetry or logs. Advisory |
 
 ### 12.2 Evaluation Criteria
 
@@ -313,6 +315,11 @@ this feature is proven by unit tests over constructed free and busy results.
 **Added 2026-11-21** (numbered on, so earlier references hold)
 
 13. SP-AC-15, integration: a fire-time re-check against a now-busy slot with a later free fit, with none, with a calendar error, and with a response slower than 5 seconds
+
+**Added 2026-11-25**, in `test_surfaces_extras_cases.py` and `test_surfaces_extras_unit_cases.py`
+
+14. SP-AC-17: the pure rules (busy minutes, the least busy day, the coming week's capacity), a less busy later day chosen with one calendar call, a daily course, a calendar failure, and the parameter off
+15. SP-AC-18: listing and choosing calendars, a chosen calendar's busy time moving the check-in, unknown and empty choices refused, a new connection resetting the choice; contract cases for several calendars in one query, per-calendar errors, the list across pages, and the recorder replacing ids
 
 ### 12.4 Edge Cases to Handle
 

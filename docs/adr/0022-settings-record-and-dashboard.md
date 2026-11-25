@@ -168,3 +168,29 @@ plan approval). The specifics below form part of the decision.
   webhook-only write surface.
 - Recomputing held messages changes the rule that `send_after` is fixed at
   queue time, for this one case.
+
+## Amendment, 2026-11-25: dashboard S1, S3 and C1
+
+Built at the user's request that every Phase 5 item be implemented.
+
+1. **Health strip (S1).** `GET /api/dashboard/health`, linked accounts only,
+   reads through `wiser/api/health.py`, the same reader the operator's
+   `/health` view now uses, so the two cannot disagree about whether Wiser is
+   healthy. It shows the last successful run, inbound health (the webhook
+   check, or "polling", which has no external signal), a stalled scheduler,
+   and whether the course is paused and why. The front end never calls
+   `/health` itself.
+2. **Settings preview (S3).** `POST /api/dashboard/settings/preview` validates
+   with the shared rule and then runs the worker's own re-pick
+   (`SlotPicker.repick`, which `repick_checkin` also calls) on a read-only
+   overlay of the proposed values. Nothing is written, the shared `Settings`
+   object is never touched (decision 2 allows writes to it only under the run
+   lock), and preview picks emit no telemetry. A timezone change follows
+   decision 3: a check-in due today keeps its time, a later one is previewed
+   in the new timezone, as the fold will pick it. The preview may call the
+   calendar, bounded by parameter 31.
+3. **Course log (C1).** `GET /api/dashboard/course-log` returns the file's
+   append-only part: the planner's update log lines and every marked entry
+   (sessions, re-plans, read list changes, what was reported), in file order
+   with their sections. The file is read off the event loop and only from
+   inside the course files directory.

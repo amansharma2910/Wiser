@@ -4,7 +4,10 @@ Last updated: 2026-11-25, after the Phase 5 implementation on
 `feat/surfaces`: voice answers, the dashboard with the settings record and
 the Composio calendar connection, and the Octen search fallback. Phases 3 to
 5 are built but unshipped, and nothing from Phase 2 on has run against the
-real vendors yet. Previously 2026-11-24, after Phase 4.
+real vendors yet. Later the same day, the Phase 5 Should and Could items
+were built: the dashboard's health strip, settings preview and course log,
+the search counter and Exa short circuit, and the slot picker's least busy
+day and calendar choice. Previously 2026-11-24, after Phase 4.
 
 Wiser is an always-on learning agent for a single user. One short topic
 becomes a planned course, and the agent keeps the learner on track over
@@ -111,8 +114,12 @@ backend/src/wiser/
   schedule_names.py    Phase 5. The settings owner and timer kind names
   api/auth.py          Phase 5. Supabase token verification
   api/dashboard.py     Phase 5. Every /api/dashboard route
+  api/health.py        Phase 5. The one health reader behind /health and
+                       the dashboard's health strip
   research/octen.py    Phase 5, ADR 0024. The fallback search adapter
   research/fetch.py    Phase 5. The direct page fetch both adapters share
+  research/ledger.py   Phase 5. One search_calls row per provider call, for
+                       the health view's per-provider counter
   cli_surfaces.py      Phase 5 operator commands, registered by cli.py
 
   verify.py            assisted live verification against the real Bot API
@@ -124,7 +131,7 @@ backend/src/wiser/
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
                                0002_planned_course.py, 0003_active_days.py,
                                0004_learning_loop.py, 0005_accountability.py,
-                               0006_surfaces.py
+                               0006_surfaces.py, 0007_surfaces_extras.py
 backend/evals/                 the labelled sets: grading_set.json (grade-eval),
                                and, drafted 2026-11-24 and unconfirmed,
                                source_set.json, approval_set.json and
@@ -805,6 +812,15 @@ search-fallback_doc.md; the slot-picker doc covers the Composio move.
   Octen on an error or no hits, every provider call counted and logged,
   Octen hits judged by the model within a shared cap of 30.
 - Every Phase 5 vendor is optional at startup (P5-AC-5).
+- **The Should and Could items, built later the same day** (migration 0007,
+  parameters 60 to 62): one health reader (`api/health.py`) behind `/health`
+  and the dashboard's health strip; a settings preview that runs the
+  worker's own re-pick over a read-only overlay; a read-only course log; a
+  `search_calls` ledger counting provider calls for the health view; an
+  in-memory short circuit that skips Exa for 10 minutes after 3 errors in a
+  row; the slot picker moving a check-in to a less busy day only when the
+  coming week keeps its count; and a learner's choice of busy calendars,
+  stored as ids on the connection row.
 
 ### What Phase 3 inherited
 

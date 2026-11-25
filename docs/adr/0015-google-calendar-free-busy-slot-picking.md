@@ -140,3 +140,17 @@ ADR 0023 moves the calendar connection to Composio. Decisions 1 to 4 (the
 OAuth app, the freebusy-only scope, the CLI loopback flow and the encrypted
 refresh token) are superseded. Decisions 5 to 7 stand unchanged, and this ADR
 remains accepted for them.
+
+## Amendment, 2026-11-25: slot-picker C1, the least busy day
+
+Built at the user's request that every Phase 5 item be implemented. With a
+calendar connected and fewer than seven study days a week, the next check-in
+(not the first, a snooze or a re-check) may move from the quota's next study
+day to a later one that is less busy. A later day is a candidate only if, with
+every following check-in as early as the quota allows, the seven days from
+the quota's day still hold as many check-ins as starting on time would, so
+the learner's weekly pace is never given up. Candidates run at most 7 minus
+the active days ahead. One free and busy call covers every candidate; the day
+with the least busy time inside the window and a free fit wins, the earliest
+on a tie. Any calendar failure keeps the quota's day. ADR 0006 parameter 62
+turns it off.

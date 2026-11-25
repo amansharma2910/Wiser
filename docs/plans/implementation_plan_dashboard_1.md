@@ -300,6 +300,9 @@ wrong-email tokens. The existing clock offset for the timezone tests.
 | DA-AC-20 | Past courses and change confirmations | Past courses are listed read-only (S4), and a settings change sends one Telegram confirmation that quiet hours hold (S5). Advisory |
 | DA-AC-22 | The row wins, the environment seeds | With no row at startup (fresh or truncated database), one is inserted from the environment and no alert is raised. Once it exists, a different environment value has no effect on the effective settings. `WISER_QUIET_HOURS_ENABLED=false` still suppresses quiet hours on top of the row |
 | DA-AC-21 | The dashboard reads well | Readable at phone width, charts with text equivalents, plain-language validation messages. Advisory |
+| DA-AC-23 | The health strip agrees with the health view | **Added 2026-11-25 (S1).** `/api/dashboard/health` answers only a linked account and shows the last successful run, inbound health, a stalled scheduler, and whether the course is paused and why. Its status equals `/health`'s for the same data, because both read through one reader. Advisory |
+| DA-AC-24 | The preview is what saving gives | **Added 2026-11-25 (S3).** For a window or slot change, the preview's next check-in equals the check-in the worker sets after the same change is saved. A preview writes no event and no row and leaves the live settings unchanged. A refused value gets the same 422 as saving. With a timezone change, a check-in due today is shown unchanged with the date the new timezone applies from. Advisory |
+| DA-AC-25 | The course log is read-only and contained | **Added 2026-11-25 (C1).** The log view returns the update log lines and every marked entry in file order with their sections. A stored path outside the course files directory is never read. Advisory |
 
 Slot picking under a Composio failure, the reconnect message and the absence
 of any stored token are proven by the slot-picker v2 criteria SP-AC-4,
@@ -352,6 +355,13 @@ SP-AC-5, SP-AC-10 to SP-AC-14, which this plan relies on.
 
 20. The settings source guard (DA-AC-12)
 21. The Caddyfile routes and the absence of CORS middleware (DA-AC-18)
+
+**Added 2026-11-25** (numbered on, so earlier references hold), in
+`test_surfaces_extras_cases.py` and `test_surfaces_extras_unit_cases.py`
+
+22. The health strip against `/health`, a paused course, and no token (DA-AC-23)
+23. A preview then the same change saved, a quiet-hours-only change, a refusal, and a timezone change with today's and with a later check-in (DA-AC-24)
+24. The course log from a real course file, the log parser's order and sections, and a path outside the directory (DA-AC-25)
 
 ### 12.4 Edge Cases to Handle
 

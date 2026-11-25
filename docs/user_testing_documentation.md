@@ -2,7 +2,7 @@
 
 Manual test instructions for Wiser. Written for a tester who has not seen the codebase.
 
-Last updated: 2026-11-25, with Phase 5 tests 37 to 47 (voice answers, the dashboard, the Composio calendar connection and the Octen fallback), and test 16's connection steps and prerequisites 10 and 11 superseded by test 44. Previously 2026-11-24, with Phase 4 tests 29 to 36 (nudges, the weekly re-plan and the material verifier) and the approved end date wording in tests 19 and 20 amended for re-plans. Previously 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
+Last updated: 2026-11-25, with tests 48 to 50 for the Phase 5 Should and Could items built after the Musts (health strip, settings preview, course log, search counter and short circuit, least busy days and calendar choice). Earlier the same day, Phase 5 tests 37 to 47 (voice answers, the dashboard, the Composio calendar connection and the Octen fallback), and test 16's connection steps and prerequisites 10 and 11 superseded by test 44. Previously 2026-11-24, with Phase 4 tests 29 to 36 (nudges, the weekly re-plan and the material verifier) and the approved end date wording in tests 19 and 20 amended for re-plans. Previously 2026-11-21, after the Phase 3 build, with exact queries for Phase 3 state. Tests 1 to 10 cover the event-backbone feature (Phase 1) on the Telegram Bot API per ADR 0005. Tests 11 to 15 cover Phase 2: the model gateway, the course planner and the material researcher. Tests 16 to 27 cover Phase 3, the learning loop: sessions, quizzes, learner memory and calendar slot picking. Tests 26 and 27 were added later on 2026-11-21, with session-engine v2 and the slot picker's fire-time re-check. Test 28 covers course-planner v2 (active days per week), a Phase 2 feature built ahead of Phase 3. Sections are added as each later phase ships.
 
 **Phase 2 tests spend real money.** Every run calls OpenRouter and Exa. The amounts are small, cents rather than dollars. Tests 11, 12 and 13 each plan at least one real course. Test 14 drives spend to a deliberately lowered ceiling, so it is cheap, and test 15 can be run against the fake gateway for nothing.
 
@@ -1042,7 +1042,7 @@ SP-AC-1, SP-AC-2, SP-AC-3, SP-AC-5, SP-AC-10, SP-AC-11, SP-AC-13.
 | 6 | Book a busy event tomorrow 18:00 to 19:00 and run `next-slots` | 19:00. This is SP-AC-2 |
 | 7 | Extend it to cover 18:00 to 21:00 and run `next-slots` | The fixed slot. This is SP-AC-3 |
 | 8 | Run `select * from calendar_connections;` and `docker compose logs app \| grep -i -E "access_token\|refresh_token"` | A connected account id and no token anywhere. No log matches. This is SP-AC-10 |
-| 8a | In the Composio dashboard, open the execution logs for this connected account | Every execution is `GOOGLECALENDAR_FREE_BUSY_QUERY`. No other tool was called. This is SP-AC-11 |
+| 8a | In the Composio dashboard, open the execution logs for this connected account | Every execution is `GOOGLECALENDAR_FREE_BUSY_QUERY`, or `GOOGLECALENDAR_LIST_CALENDARS` if the settings page's calendar list was opened (test 50). No other tool was called. This is SP-AC-11 |
 | 8b | Run `docker compose exec app wiser next-slots --record-fixture /tmp/composio_freebusy_live.json`, copy it out with `docker compose cp app:/tmp/composio_freebusy_live.json backend/tests/fixtures/`, then run the Composio contract test | The fixture holds busy intervals and no account identifiers, and the contract test passes against it. This is DA-AC-19's recorded payload |
 | 9 | **Write down today's date and time.** | Part B starts 8 days later |
 
@@ -1107,6 +1107,65 @@ Follow test 8's procedure on a course with a linked dashboard, a changed setting
 | 5 | Compare `select provider, count(*) from read_list_items group by provider;` | Identical |
 
 **Fails if:** settings, the link, the calendar connection or provenance is lost on restore.
+
+---
+
+## Test 48: Health Strip, Settings Preview and Course Log
+
+**Proves:** DA-AC-23, DA-AC-24, DA-AC-25 (all advisory).
+
+Use a live course with at least two completed sessions.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Open the overview | A strip above the course: "Healthy", when Wiser last ran (minutes ago), and webhook or polling status |
+| 2 | Run `curl -s https://<your domain>/health \| jq .status` | The same status the strip shows |
+| 3 | Pause the course with `/pause` on Telegram, then reload the overview | The strip shows "Paused" and the reason. Resume with `/resume` |
+| 4 | On the settings page, change the fixed check-in time to 20:30 without saving | Within a second, a line says your next check-in moves to 20:30 on its day, and what it was before |
+| 5 | Run `select count(*) from events;` before and after step 4's preview appears | Unchanged: a preview writes nothing |
+| 6 | Save the change, wait for "Saved", and send `/status` on Telegram | The next check-in is exactly the time the preview showed |
+| 7 | Change only quiet hours, without saving | The line says your next check-in stays at its time |
+| 8 | Enter a fixed slot of 23:30 | The line shows the same refusal saving would |
+| 9 | Change the timezone, without saving, while today's check-in is still due | The line says today's check-in stays, and names the date the new timezone applies from. Clear the change |
+| 10 | Open the "Course log" tab | The course file's update log and an entry per completed session, in file order, matching `cat` of the course file on the volume |
+
+**Fails if:** the strip disagrees with `/health`, OR a saved change lands at a different time than its preview, OR a preview writes an event, OR the log shows anything not in the course file.
+
+---
+
+## Test 49: Search Counter and Short Circuit
+
+**Proves:** SF-AC-17, SF-AC-18 (both advisory).
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Run `curl -s https://<your domain>/health \| jq .search` | `window_hours` 24 and counts for Exa, Octen, failed and empty |
+| 2 | Set `WISER_EXA_BASE_URL=http://127.0.0.1:9` in `.env`, restart, and start planning a course | Planning proceeds from Octen, as in test 45 |
+| 3 | Run `docker compose logs app \| grep -E "search provider call\|search short circuit"` | Three `exa` lines with a failed outcome, then one "search short circuit opened" line, then only `octen` lines marked `short_circuit` for about 10 minutes |
+| 4 | Run `curl -s https://<your domain>/health \| jq .search` and the dashboard strip | Failed and Octen counts have risen; Exa served has not. Both views agree |
+| 5 | Run `select provider, outcome, count(*) from search_calls group by 1, 2;` | Rows match the log lines, and the table has no query column |
+| 6 | Restore the base URL, restart, and plan another course | `exa` lines again, no short circuit line |
+
+**Fails if:** Exa is still called for every query during the outage after three failures, OR a query appears in `search_calls` or the logs, OR the counts disagree with the logs.
+
+---
+
+## Test 50: Least Busy Days and Calendar Choice
+
+**Proves:** SP-AC-17, SP-AC-18 (both advisory). Needs the calendar connected through Composio (test 44) and a course of 5 study days a week.
+
+| Step | Action | Expected result |
+| :---- | :---- | :---- |
+| 1 | Open the settings page's calendar card | A list of your Google calendars by name, with the primary one ticked. These names are your real calendar names: check that Composio's response gives names, not raw ids, and note any that look wrong |
+| 2 | Book a busy event from 18:00 to 20:00 on the day of your next check-in, in a second calendar (not the primary one) | Nothing moves yet: only the primary calendar counts |
+| 3 | Tick the second calendar and click "Save calendars" | "Saved" within a few seconds. Send `/status`: the next check-in now avoids the event |
+| 4 | Run `select busy_calendars from calendar_connections;` | The primary alias and the second calendar's id |
+| 5 | Run `docker compose logs app \| grep -i "<the second calendar's id>"` | No match: ids are never logged |
+| 6 | After the next session, with the following day heavily booked and the day after free, run `wiser next-slots` | The next check-in may land on the freer day, but `/status` over the coming week shows as many check-ins as before |
+| 7 | Set `WISER_SLOT_PREFER_LEAST_BUSY=false`, restart, and run `wiser next-slots` | The next check-in is back on the quota's day |
+| 8 | Disconnect and reconnect the calendar | The list shows only the primary calendar ticked again |
+
+**Fails if:** a ticked calendar's busy time is ignored, OR an id or calendar name appears in logs or PostHog, OR a week loses a check-in to a moved day.
 
 ---
 

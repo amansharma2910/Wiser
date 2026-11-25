@@ -214,3 +214,25 @@ Eleven new values and two changed ones. Parameter 49 is the least measured and
 gates release on calibration. Parameter 18's change raises normal-operation
 judgement spend within the unchanged 2 USD planning ceiling. Parameters 54 to
 56 are security bounds on the only credential the dashboard issues.
+
+## Amendment, 2026-11-25: Phase 5 Should and Could parameters
+
+The remaining Should and Could items of the Phase 5 plans were built on
+2026-11-25, at the user's request that every Phase 5 item be implemented.
+Three of them need numbers. The values below were chosen during
+implementation as recommended defaults and have not yet been reviewed by the
+user; each is configuration, so changing one is not a code change.
+
+### Part 6, continued
+
+| # | Parameter | Value | Reasoning |
+| :---- | :---- | :---- | :---- |
+| 60 | Search short circuit threshold | **3 consecutive Exa errors**; 0 turns it off | Search-fallback C1. One error is a blip and two can be a retry storm, three in a row is an outage. Empty answers never count. |
+| 61 | Search short circuit period | **10 minutes** | Short enough that a recovered Exa is back within one planning pass, long enough to save a failed call per query during an outage. After the period one query tries Exa again. |
+| 62 | Prefer the least busy day | **on** | Slot-picker C1. Applies only with a calendar connected and fewer than 7 study days a week, and only to a day that keeps the coming week's count of check-ins (ADR 0015 amendment). |
+
+### Consequences of this amendment
+
+Parameters 60 and 61 apply only while Octen is configured, so without it
+nothing changes. Parameter 62 can move a check-in up to 7 minus the active
+days later than before, never at the cost of a check-in in the coming week.

@@ -11,16 +11,19 @@ in the same step, before any reformulation or timer retry. Octen's results go
 through the same verification as Exa's, except that Octen gives no relevance
 score, so every Octen hit is judged by the model. Each read list item records
 which provider found it. The verifier's search for alternatives falls back
-too. With no Octen key, nothing changes apart from the raised judgement cap.
+too. After repeated Exa errors, queries skip Exa and go straight to Octen for
+a while (C1), and the health view counts calls per provider over the last
+day (S2). With no Octen key, nothing changes apart from the raised judgement
+cap.
 
 ## Status Against the Plan
 
 | Group | Count | Implemented |
 | :---- | :---- | :---- |
 | Must (M1 to M12) | 12 | 12 |
-| Should (S1, S2) | 2 | 1: `wiser octen-search` (S1). **Not built:** S2, the per-provider counter on the health view |
-| Could (C1) | 1 | 0 |
-| Acceptance criteria SF-AC-1 to 16 | 16 | 14 automated. SF-AC-15 (a real outage) is manual test 45; SF-AC-16 (advisory) is the command, run by hand |
+| Should (S1, S2) | 2 | 2: `wiser octen-search` (S1); the per-provider counter on the health view (S2, built later on 2026-11-25) |
+| Could (C1) | 1 | 1: the Exa short circuit, built later on 2026-11-25 |
+| Acceptance criteria SF-AC-1 to 18 | 18 | 16 automated. SF-AC-15 (a real outage) is manual test 45; SF-AC-16 (advisory) is the command, run by hand. SF-AC-17 and 18 also have manual test 49 |
 
 ## Implementation Detail
 
@@ -52,6 +55,25 @@ the cap. Only the verifier sets it (`verifier_fallback_searches` = 1, when a
 fallback is configured), so a verification makes one Exa search and, if
 needed, one Octen search, and never reformulates with the reserved call.
 
+**The counter (S2).** `_provider_call` also hands each call to the
+`SearchLedger` (`wiser/research/ledger.py`), which writes one `search_calls`
+row in its own transaction: provider, fallback flag, outcome, hit count,
+latency, never the query. A failed write is logged and dropped. The health
+reader counts the last 24 hours: served by Exa, served by Octen (an answer,
+with hits or none), failed (an error from either) and empty. `/health` shows
+it as `search`, the dashboard strip as `searches`. Rows are never pruned; at
+one row per provider call the table stays small.
+
+**The short circuit (C1).** `_primary_result` counts consecutive Exa errors
+(empty answers do not count, any answer resets). At parameter 60 (3) it sets
+`_primary_skipped_until` to now plus parameter 61 (10 minutes), logs "search
+short circuit opened" and emits `search_circuit_opened`. While open and a
+fallback exists, `_search` sends the query to Octen alone, marked
+`short_circuit`; Octen's error propagates so timer retries run, and an empty
+answer leads to the reformulation as usual. After the period one query tries
+Exa; a failure reopens at once because the count is still over the
+threshold. The state is in memory, so a restart tries Exa first.
+
 **Alerts.** A `SearchAuthError` from either provider raises one deduplicated
 `SEARCH_AUTH` alert per provider. An Octen 401 or 403 (no balance) also turns
 the fallback off until restart.
@@ -74,12 +96,16 @@ as `exa`.
 | `backend/src/wiser/research/service.py` | `_search`, `_provider_call`, `_auth_failure`, the Octen banding branch, `judge_extract` |
 | `backend/src/wiser/research/octen.py` | `OctenAdapter` (`POST /search`, `count` explicit, highlights and full content off) |
 | `backend/src/wiser/research/fetch.py` | `fetch_page`, the shared direct fetch |
+| `backend/src/wiser/research/ledger.py` | `SearchLedger`, the S2 counter's writer |
+| `backend/src/wiser/api/health.py` | The 24 hour counts on `/health` and the dashboard strip |
 | `backend/src/wiser/verifier/service.py` | The reserve in `_offer` |
 | `backend/src/wiser/factories.py` | `build_fallback_search` |
 
 ## Interfaces and Contracts
 
-- `Researcher(adapter, *, ..., fallback=None, alerter=None)`; `has_fallback`.
+- `Researcher(adapter, *, ..., fallback=None, alerter=None, ledger=None)`; `has_fallback`.
+- Table `search_calls` (migration 0007); repository `record_search_call`, `search_counts`.
+- Events `search_circuit_opened`; property `short_circuit` on `search_issued` and `search_completed`.
 - `SearchHit.provider`, `ReadListItem.provider` (default `exa`);
   `ResearchUsage.fallback_reserve`; `RejectReason.JUDGEMENT_CAP`.
 - `read_list_items.provider`, `exa` or `octen`, backfilled `exa` by migration
@@ -88,7 +114,8 @@ as `exa`.
   search vendor".
 - Settings: `WISER_OCTEN_API_KEY` (optional), `_BASE_URL`,
   `WISER_OCTEN_TIMEOUT_SECONDS`, `WISER_VERIFIER_FALLBACK_SEARCHES`,
-  `WISER_RESEARCH_JUDGEMENTS_PER_COURSE=30`.
+  `WISER_RESEARCH_JUDGEMENTS_PER_COURSE=30`, `WISER_SEARCH_CIRCUIT_FAILURES`
+  (parameter 60, 0 turns it off) and `WISER_SEARCH_CIRCUIT_MINUTES` (61).
 
 ## Deviations From the Plan
 
@@ -107,4 +134,5 @@ directly rather than through Exa's contents endpoint.
 ## Pointers
 
 Start at `Researcher._search`. Tests: `test_search_fallback_cases.py` (the
-fake Exa and a fake Octen through the real planner), `test_octen_contract.py`.
+fake Exa and a fake Octen through the real planner), `test_octen_contract.py`,
+and `test_surfaces_extras_cases.py` for S2 and C1.

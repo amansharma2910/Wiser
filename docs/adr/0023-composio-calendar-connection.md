@@ -122,3 +122,30 @@ and a connection change re-picks the next check-in.
 - Composio's response shape and token lifetime are verified only by the
   release gates in decision 7, not by documentation.
 - A learner already connected the old way must reconnect once.
+
+## Amendment, 2026-11-25: slot-picker C2, the calendars that count as busy
+
+Built at the user's request that every Phase 5 item be implemented. Checked
+against Composio's Google Calendar toolkit page on 2026-11-25: the list tool is
+`GOOGLECALENDAR_LIST_CALENDARS` (`page_token`, `max_results`,
+`min_access_role`), the free and busy tool accepts several calendar ids in
+`items`, and the default auth config's `calendar` scope covers both. The
+per-calendar fields (`id`, `summary`, `primary`) come from Google's calendar
+list resource and are parsed defensively; manual test 44 confirms them.
+
+1. **Listing.** `GET /api/dashboard/calendar/calendars` lists the calendars
+   live, with `min_access_role` `freeBusyReader`, at most 5 pages. Names are
+   shown on the dashboard and stored nowhere.
+2. **Choosing.** `POST /api/dashboard/calendar/calendars` accepts only ids the
+   connection lists at that moment, at least one, and inserts a `settings`
+   event. The worker stores the ids on the connection row
+   (`calendar_connections.busy_calendars`, migration 0007; null means the
+   primary calendar) for the account connected now, and re-picks the next
+   check-in. A new connection resets the choice to the primary calendar.
+3. **Querying.** One free and busy call covers every chosen calendar. A
+   calendar Google reports an error for is treated as free with a warning
+   that carries counts only; if every chosen calendar errors, the call is a
+   calendar error and the fixed slot is used.
+4. **Privacy.** A calendar id can be an email address, so ids and names never
+   reach telemetry or logs (`calendar_id`, `calendar_ids` and `calendar_name`
+   are on the scrub list), and the fixture recorder replaces chosen ids.

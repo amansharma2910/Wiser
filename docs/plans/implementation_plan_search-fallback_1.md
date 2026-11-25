@@ -208,6 +208,8 @@ S1) prints Octen's hits with their judgements.
 | SF-AC-14 | No key, as today | With no Octen key, startup logs one warning and planning behaves as today apart from the raised judgement cap |
 | SF-AC-15 | A real outage still plans a course | With Exa unreachable, a real two-week course is planned with at least 70 percent of its topics sourced from Octen, every accepted link verified, and any unsourced topic named as such. Manual, test 45 |
 | SF-AC-16 | `wiser octen-search` explains itself | It prints hits and judgements for one query. Advisory |
+| SF-AC-17 | Calls are counted per provider | **Added 2026-11-25 (S2).** Every provider call writes one `search_calls` row without the query. `/health` and the dashboard strip show the last 24 hours' calls served by Exa, served by Octen, failed and empty; older rows are not counted. A failed ledger write never fails research. Advisory |
+| SF-AC-18 | An Exa outage stops costing a call per query | **Added 2026-11-25 (C1).** After parameter 60's consecutive Exa errors, queries go to Octen alone for parameter 61's period, marked `short_circuit`, with one `search_circuit_opened`. Octen's error propagates while Exa is skipped. Empty Exa answers never open it, it never opens without Octen, and after the period Exa is tried once more. Advisory |
 
 ### 12.2 Evaluation Criteria
 
@@ -245,6 +247,11 @@ S1) prints Octen's hits with their judgements.
 
 13. The Octen import contract and secret scan entry (P5-AC-3)
 
+**Added 2026-11-25** (numbered on), in `test_surfaces_extras_cases.py`
+
+14. An Exa error and an Octen answer counted in `search_calls`, with an older row outside the window, read through `/health` and the dashboard strip (SF-AC-17)
+15. Repeated Exa errors opening the short circuit, Octen's error while open, the period ending, empty answers, and no fallback (SF-AC-18)
+
 ### 12.4 Edge Cases to Handle
 
 | Edge case | Required behaviour |
@@ -254,4 +261,4 @@ S1) prints Octen's hits with their judgements.
 | Octen returns pages over the domain cap | The existing domain cap applies |
 | Octen's `Retry-After` exceeds parameter 58 | Treated as a transient failure for this call; no wait beyond the timeout |
 | Octen balance runs out mid-course | 403, one alert, fallback disabled until restart (SF-AC-13) |
-| Exa recovers mid-pass | The next query goes to Exa first again; there is no sticky failover (plan C1 is not built) |
+| Exa recovers mid-pass | The next query goes to Exa first again, unless the short circuit (C1, built 2026-11-25) is open; then Exa is tried again when its period ends (SF-AC-18) |
