@@ -242,8 +242,8 @@ reports `quiet_hours.enabled` for remote visibility.
 
 ## Next Up
 
-Phase 5 (item 16) is planned, architected, QA-defined and has tracking
-plans on `feat/surfaces`; implementation is next. Phase 4 (item 15) is built and merged to `main`; its manual tests,
+Phase 5 (item 16) is built on `feat/surfaces`; its manual tests, release
+gates and release are next. Phase 4 (item 15) is built and merged to `main`; its manual tests,
 release gates and release are next. Course-planner v2 (item 12) and the defect in item 11 are
 done, and Phase 3 (item 14) is built and merged to `main`. Items 1 to 7
 close Phase 1 and are blocked on an account or on wall clock. Item 8 closes
@@ -484,7 +484,38 @@ unscheduled.
     (items 1 to 8 and 14), so Phase 4 is a fourth layer verified only
     against fakes.
 
-16. **Phase 5 (M5, surfaces): planned, architected, QA-defined and measured 2026-11-25; implementation is next.**
+16. **Phase 5 (M5, surfaces): built 2026-11-25; manual tests 37 to 47, the release gates and release are next.**
+    **Built** on `feat/surfaces` in commits 6186ed2 (schema, parameters,
+    vendor settings), ce3195d (voice), b6176a2 (settings record), e9e112a
+    (dashboard API), f68b9ca (Composio calendar), a2bc7c6 (front end and
+    Caddy), 9ce995e (Octen fallback) and 359f155 (settings confirmation,
+    `wiser octen-search`, the DA-AC-12 guard), documented in 2a65090. 1082
+    tests pass and eleven import contracts hold; migration 0006 round-trips.
+    Not pushed or merged. The plans stay `approved` until release-mode.
+    **Status against the plans:** every Must built in all three plans and in
+    slot-picker v2. Shoulds built: voice S1 and S2, dashboard S2, S4 and S5,
+    search S1. **Not built:** dashboard S1 (health strip) and S3 (next
+    check-in preview), search S2 (per-provider health counter); no Could
+    except dashboard C2 (dark mode). Automated: 18 of 20 VA-AC, 20 of 22
+    DA-AC, 14 of 16 SF-AC, all five P5-AC.
+    **Implementation notes recorded in the feature docs:** the timezone fold
+    runs on a `settings` timer at the local midnight; DA-AC-12's guard checks
+    that only the settings record writes the live fields; the link code
+    appears in its outbox row's body (only the hash is in `telegram_link`);
+    the API process alone (`wiser.api`) would hold a stale settings holder,
+    which is why production runs `wiser.run`.
+    **What is open, in order:**
+    - A person confirms the ten spoken items in `backend/evals/grading_set.json`
+      and records and labels twenty voice notes in
+      `backend/evals/voice_set_labels.json` (manual test 40, a release gate).
+    - Accounts and keys: ElevenLabs, a Supabase project (sign-up off, the
+      learner's user created, the code email template), a Composio account
+      with a Google Calendar auth config, an Octen key, and a host with a
+      domain for the dashboard.
+    - Manual tests 37 to 47, starting test 44 Part A on day one for the
+      8-day Composio gate, with the Phase 1 to 4 prerequisites still open
+      (items 1 to 8, 14 and 15).
+    - Release-mode for the three plans and slot-picker v2.
     Planned on branch `feat/surfaces`, cut from `main` after the Phase 4
     merge. Three plans, in PRD order:
     docs/plans/implementation_plan_voice-answers_1.md,
@@ -592,6 +623,15 @@ unscheduled.
 | 0024 | Octen as a search fallback inside the researcher's search step, every provider call counted, Octen hits judged by the model with the shared judgement cap raised to 30, one verifier call reserved for Octen, a `provider` column, direct fetch shared by both adapters, and a search auth alert. | accepted | search-fallback |
 
 ## Changelog
+
+- 2026-11-25: Phase 5 built on `feat/surfaces`: voice answers, the settings
+  record and settings owner, the dashboard API and front end with Supabase
+  sign-in and the Telegram link, the Composio calendar connection replacing
+  the Google token path, and the Octen search fallback. 1082 tests pass,
+  eleven import contracts hold. Feature docs written for the three features;
+  the slot-picker, session-engine, event-backbone, quiz-engine,
+  material-researcher and material-verifier docs and DOCUMENTATION.md
+  updated. Plans stay `approved` until release-mode.
 
 - 2026-11-25: Phase 5 tracking plans written for voice-answers, dashboard
   and search-fallback, on the user's delegation to metrics-mode's
