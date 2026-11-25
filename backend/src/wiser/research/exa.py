@@ -23,7 +23,6 @@ the candidate is given up on.
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -32,15 +31,9 @@ import httpx
 from wiser.logging import get_logger
 from wiser.models import PageContent, SearchHit
 from wiser.research.base import SearchAuthError, SearchError, SearchTransientError
+from wiser.research.fetch import fetch_page
 
 log = get_logger(__name__)
-
-# Enough to tell a real article from a cookie banner. The per-item cap that
-# bounds storage is applied later, by the researcher, from configuration.
-_MAX_FETCH_BYTES = 2_000_000
-_SCRIPT_STYLE = re.compile(r"<(script|style)\b.*?</\1>", re.IGNORECASE | re.DOTALL)
-_TAG = re.compile(r"<[^>]+>")
-_WHITESPACE = re.compile(r"\s+")
 
 
 class ExaAdapter:
@@ -145,31 +138,8 @@ class ExaAdapter:
         return body
 
     async def _fetch_directly(self, url: str) -> PageContent | None:
-        """S1's fallback. A plain GET and a crude strip of the markup.
-
-        Crude is the right level here. The extract exists to ground a quiz,
-        not to be rendered, and a readability dependency for that is not worth
-        the surface. A page this cannot read usefully ends up with empty text
-        and is rejected by the retrieval gate, which is the correct outcome.
-        """
-        try:
-            response = await self._client.get(
-                url, timeout=self._timeout, headers={"User-Agent": "Wiser/0.1 (+learning agent)"}
-            )
-        except httpx.HTTPError:
-            return None
-        if response.status_code >= 400:
-            return None
-        content_type = response.headers.get("content-type", "")
-        if "html" not in content_type and "text" not in content_type:
-            return None
-        raw = response.text[:_MAX_FETCH_BYTES]
-        text = _WHITESPACE.sub(" ", _TAG.sub(" ", _SCRIPT_STYLE.sub(" ", raw))).strip()
-        title = None
-        match = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)
-        if match:
-            title = _WHITESPACE.sub(" ", match.group(1)).strip()
-        return PageContent(url=url, text=text, title=title)
+        """S1's fallback, now the shared direct fetch (ADR 0024 decision 2)."""
+        return await fetch_page(self._client, url, timeout=self._timeout)
 
     async def close(self) -> None:
         if self._owns_client:

@@ -1339,9 +1339,9 @@ async def _write_save_read_list_item(conn, payload: dict[str, Any], *, now: date
         insert into read_list_items (
             session_id, topic_index, url, url_canonical, domain, title, extract,
             extract_truncated, published_at, paywalled, score, score_relative,
-            decision, reason, judge, retrieved_at, created_at
+            decision, reason, judge, retrieved_at, created_at, provider
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         on conflict (session_id, url_canonical) do nothing
         """,
         payload["session_id"],
@@ -1361,6 +1361,7 @@ async def _write_save_read_list_item(conn, payload: dict[str, Any], *, now: date
         payload["judge"],
         payload.get("retrieved_at"),
         now,
+        payload.get("provider", "exa"),
     )
 
 
@@ -2477,11 +2478,11 @@ async def _write_add_alternative(conn, payload: dict[str, Any], *, now: datetime
         insert into read_list_items (
             session_id, course_id, topic_id, topic_index, url, url_canonical, domain, title,
             extract, extract_truncated, score, score_relative, decision, reason, judge,
-            retrieved_at, created_at
+            retrieved_at, created_at, provider
         )
         values (
             $1, $2, (select id from topics where course_id = $2 and position = $3), $3, $4, $5,
-            $6, $7, $8, $9, $10, $11, 'accepted', 'verifier_alternative', $12, $13, $13
+            $6, $7, $8, $9, $10, $11, 'accepted', 'verifier_alternative', $12, $13, $13, $14
         )
         on conflict (session_id, url_canonical) do nothing
         """,
@@ -2498,6 +2499,8 @@ async def _write_add_alternative(conn, payload: dict[str, Any], *, now: datetime
         payload.get("score_relative"),
         payload.get("judge", "score"),
         now,
+        # ADR 0024 decision 8: a pending request saved before Phase 5 reads exa.
+        payload.get("provider", "exa"),
     )
 
 

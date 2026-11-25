@@ -678,3 +678,19 @@ def test_the_dashboard_is_same_origin_with_no_cors():
         assert "CORSMiddleware" not in path.read_text(), path
     config = (REPO_ROOT / "dashboard" / "next.config.mjs").read_text()
     assert 'output: "export"' in config
+
+
+def test_the_fallback_search_vendor_stays_behind_its_port():
+    """P5-AC-3 and ADR 0024 decision 1."""
+    lint_imports = Path(sys.executable).parent / "lint-imports"
+    result = subprocess.run(
+        [str(lint_imports)], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    line = "P5-AC-3: the processing core never imports the fallback search vendor KEPT"
+    assert line in result.stdout
+    for path in (
+        ROOT / "src" / "wiser" / "research" / "service.py",
+        ROOT / "src" / "wiser" / "planner" / "service.py",
+        ROOT / "src" / "wiser" / "verifier" / "service.py",
+    ):
+        assert "OctenAdapter" not in path.read_text(), path

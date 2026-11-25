@@ -195,6 +195,26 @@ source_modules = [
 ]
 forbidden_modules = ["wiser.research.exa"]
 
+# ADR 0024 decision 1 and P5-AC-3: the fallback search vendor, fenced the same
+# way. Only a composition root names Octen.
+[[tool.importlinter.contracts]]
+name = "P5-AC-3: the processing core never imports the fallback search vendor"
+type = "forbidden"
+source_modules = [
+    "wiser.worker.service",
+    "wiser.worker.handler",
+    "wiser.planner",
+    "wiser.research.service",
+    "wiser.gateway.service",
+    "wiser.session",
+    "wiser.repository",
+    "wiser.owner_support",
+    "wiser.nudge",
+    "wiser.replan",
+    "wiser.verifier",
+]
+forbidden_modules = ["wiser.research.octen"]
+
 # Slot-picker M11 and memory-layer ML-AC-10: the Phase 3 forms of the same
 # rule. The session engine asks for a calendar port and a memory port and is
 # handed them; only a composition root names Google or mem0 (ADRs 0013, 0015).

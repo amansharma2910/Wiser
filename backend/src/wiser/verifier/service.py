@@ -530,8 +530,14 @@ class Verifier(OwnerBase):
             seen = await course_canonical_urls(conn, course.id)
             domains = await course_domain_counts(conn, course.id)
         settings = self._settings
+        # ADR 0024 decision 7: one more search, spendable only on the fallback
+        # provider. With no fallback configured, nothing changes.
+        reserve = settings.verifier_fallback_searches if self._researcher.has_fallback else 0
         usage = ResearchUsage(
-            searches=max(settings.research_searches_per_course - settings.verifier_max_searches, 0),
+            searches=max(
+                settings.research_searches_per_course - settings.verifier_max_searches - reserve, 0
+            ),
+            fallback_reserve=reserve,
             retrievals=max(
                 settings.research_retrievals_per_course - settings.verifier_max_fetches, 0
             ),
@@ -825,6 +831,7 @@ def _candidate(item) -> dict[str, Any]:
         "score": item.score,
         "score_relative": item.score_relative,
         "judge": item.judge.value,
+        "provider": item.provider,
     }
 
 

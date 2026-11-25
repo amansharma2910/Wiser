@@ -48,6 +48,7 @@ from wiser.replan.service import Replanner
 from wiser.research.base import SearchAdapter
 from wiser.research.exa import ExaAdapter
 from wiser.research.fake import FakeSearchAdapter
+from wiser.research.octen import OctenAdapter
 from wiser.research.service import Researcher
 from wiser.session.memory import LearnerMemory
 from wiser.session.service import SessionEngine
@@ -158,6 +159,19 @@ def build_search_adapter(settings: Settings) -> SearchAdapter:
     return FakeSearchAdapter()
 
 
+def build_fallback_search(settings: Settings) -> SearchAdapter | None:
+    """ADR 0024 decision 10 and P5-AC-5. No Octen key, no fallback: research
+    behaves as before. One warning at startup."""
+    if settings.octen_api_key:
+        return OctenAdapter(
+            settings.octen_api_key,
+            base_url=settings.octen_base_url,
+            timeout=settings.octen_timeout_seconds,
+        )
+    log.warning("no Octen key configured; search has no fallback provider")
+    return None
+
+
 def build_course_files(settings: Settings) -> CourseFiles:
     """ADR 0010. Checked at startup, not at the first course."""
     files = CourseFiles(settings.course_files_dir)
@@ -175,6 +189,7 @@ def build_planner(
     model_client: ModelClient | None = None,
     search_adapter: SearchAdapter | None = None,
     files: CourseFiles | None = None,
+    fallback_search: SearchAdapter | None = None,
 ) -> tuple[Planner, ModelGateway, SearchAdapter]:
     """Assemble the planner and hand back what has to be closed.
 
@@ -188,7 +203,13 @@ def build_planner(
         client, db=db, settings=settings, clock=clock, telemetry=telemetry, alerter=alerter
     )
     researcher = Researcher(
-        adapter, gateway=gateway, settings=settings, clock=clock, telemetry=telemetry
+        adapter,
+        gateway=gateway,
+        settings=settings,
+        clock=clock,
+        telemetry=telemetry,
+        fallback=fallback_search,
+        alerter=alerter,
     )
     planner = Planner(
         db=db,

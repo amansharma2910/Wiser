@@ -31,6 +31,7 @@ from wiser.factories import (
     build_channel,
     build_clock,
     build_database,
+    build_fallback_search,
     build_memory_adapter,
     build_phase_four,
     build_planner,
@@ -67,6 +68,8 @@ class Runtime:
     planner: Planner | None = None
     gateway: ModelGateway | None = None
     search: SearchAdapter | None = None
+    # Phase 5, ADR 0024. The fallback provider, closed with the rest.
+    fallback_search: SearchAdapter | None = None
     # Phase 3, ADR 0011. Built beside the planner and sharing its gateway.
     sessions: SessionEngine | None = None
     calendar: CalendarAdapter | None = None
@@ -108,6 +111,8 @@ class Runtime:
             await self.gateway.close()
         if self.search is not None:
             await self.search.close()
+        if self.fallback_search is not None:
+            await self.fallback_search.close()
         await self.telemetry.close()
         await self.alert_sender.close()
         await self.db.close()
@@ -157,8 +162,14 @@ async def build_runtime(
         # can too. Both are meant to: a production process with no model key,
         # or with an unmounted course volume, must fail at startup rather than
         # at the first course.
+        runtime.fallback_search = build_fallback_search(settings)
         runtime.planner, runtime.gateway, runtime.search = build_planner(
-            settings, db=db, clock=clock, telemetry=telemetry, alerter=alerter
+            settings,
+            db=db,
+            clock=clock,
+            telemetry=telemetry,
+            alerter=alerter,
+            fallback_search=runtime.fallback_search,
         )
         runtime.calendar = build_calendar_adapter(settings)
         runtime.memory = build_memory_adapter(settings)

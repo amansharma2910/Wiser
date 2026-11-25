@@ -1355,6 +1355,7 @@ class Planner:
                 "reason": item.reason,
                 "judge": item.judge.value,
                 "retrieved_at": item.retrieved_at,
+                "provider": item.provider,
             },
         )
 

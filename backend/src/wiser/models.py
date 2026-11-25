@@ -429,6 +429,9 @@ class SearchHit:
     score: float | None = None
     text: str | None = None
     published_at: datetime | None = None
+    # ADR 0024 decision 5. Which provider found the hit; a result set never
+    # mixes providers.
+    provider: str = "exa"
 
 
 @dataclass(frozen=True)
@@ -472,6 +475,8 @@ class RejectReason(StrEnum):
     DOMAIN_CAP = "domain_cap"
     JUDGEMENT_FAILED = "judgement_failed"
     JUDGEMENT_REJECTED = "judgement_rejected"
+    # ADR 0024 decision 6. An unscored Octen hit left unjudged at the cap.
+    JUDGEMENT_CAP = "judgement_cap"
 
 
 class BudgetKind(StrEnum):
@@ -505,6 +510,7 @@ class ReadListItem:
     score: float | None = None
     score_relative: float | None = None
     retrieved_at: datetime | None = None
+    provider: str = "exa"  # ADR 0024 decision 8
 
 
 @dataclass
@@ -515,6 +521,9 @@ class ResearchUsage:
     searches: int = 0
     retrievals: int = 0
     judgements: int = 0
+    # ADR 0024 decision 7. Searches held back for the fallback provider only:
+    # an ordinary search or a reformulation stops this many short of the cap.
+    fallback_reserve: int = 0
 
 
 @dataclass

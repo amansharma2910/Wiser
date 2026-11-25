@@ -320,7 +320,15 @@ class TestConfigurationFromTheEnvironment:
         example = Path(__file__).resolve().parents[3] / ".env.example"
         known = set(Settings.model_fields)
         # These belong to Compose and Caddy rather than to the application.
-        deployment_only = {"WISER_DOMAIN", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"}
+        # Phase 5: the Supabase anon key is a build argument for the
+        # dashboard's static export, read by Compose (ADR 0022 decision 11).
+        deployment_only = {
+            "WISER_DOMAIN",
+            "WISER_SUPABASE_ANON_KEY",
+            "POSTGRES_USER",
+            "POSTGRES_PASSWORD",
+            "POSTGRES_DB",
+        }
 
         for line in example.read_text().splitlines():
             line = line.strip()

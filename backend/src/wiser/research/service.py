@@ -26,9 +26,13 @@ vendor bill, retrievals bound time, and escalated judgements bound model spend.
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
+from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
+from wiser.alerts.base import AlertType
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.gateway.base import ModelError
@@ -55,7 +59,7 @@ from wiser.research.bands import (
     domain_of,
     truncate_extract,
 )
-from wiser.research.base import SearchAdapter
+from wiser.research.base import SearchAdapter, SearchAuthError, SearchError
 from wiser.research.schemas import ReformulatedQuery, RelevanceJudgement
 from wiser.telemetry.base import Event, Telemetry
 
@@ -94,12 +98,23 @@ class Researcher:
         settings: Settings,
         clock: Clock,
         telemetry: Telemetry,
+        fallback: SearchAdapter | None = None,
+        alerter: Any | None = None,
     ) -> None:
         self._adapter = adapter
         self._gateway = gateway
         self._settings = settings
         self._clock = clock
         self._telemetry = telemetry
+        # ADR 0024. Octen answers a query Exa failed or found nothing for.
+        # An Octen auth or balance failure disables it until restart.
+        self._fallback = fallback
+        self._fallback_disabled = False
+        self._alerter = alerter
+
+    @property
+    def has_fallback(self) -> bool:
+        return self._fallback is not None and not self._fallback_disabled
 
     @property
     def adapter_name(self) -> str:
@@ -136,7 +151,7 @@ class Researcher:
         persists and carries into the next topic."""
         outcome = TopicResearch(topic_index=topic_index)
 
-        if usage.searches >= self._settings.research_searches_per_course:
+        if usage.searches >= self._settings.research_searches_per_course - usage.fallback_reserve:
             self._budget_exhausted(course_id, BudgetKind.SEARCHES_COURSE)
             outcome.unsourced_reason = "budget_exhausted"
             self._unsourced(course_id, topic_index, outcome.unsourced_reason)
@@ -172,7 +187,12 @@ class Researcher:
             self._unsourced(course_id, topic_index, outcome.unsourced_reason)
             return outcome
 
-        banded = band_result_set([hit.score for hit in hits], self.rule)
+        if hits[0].provider == "octen":
+            # Decision 5: Octen has no score, so its result set skips the
+            # bands and every hit goes to the model judgement.
+            banded = [BandedScore(Band.ESCALATE, None, None) for _ in hits]
+        else:
+            banded = band_result_set([hit.score for hit in hits], self.rule)
         for hit, band in sorted(
             zip(hits, banded, strict=True),
             key=lambda pair: (pair[1].score is None, -(pair[1].score or 0.0)),
@@ -233,10 +253,22 @@ class Researcher:
         if canonical in seen:
             # Not persisted: the row already exists under whichever topic
             # claimed it first, and the unique index would reject a second.
-            self._rejected(course_id, topic_index, RejectReason.DUPLICATE, band.relative)
+            self._rejected(
+                course_id,
+                topic_index,
+                provider=hit.provider,
+                reason=RejectReason.DUPLICATE,
+                relative=band.relative,
+            )
             return None
         if domain_counts.get(domain, 0) >= self._settings.domain_cap_per_course:
-            self._rejected(course_id, topic_index, RejectReason.DOMAIN_CAP, band.relative)
+            self._rejected(
+                course_id,
+                topic_index,
+                provider=hit.provider,
+                reason=RejectReason.DOMAIN_CAP,
+                relative=band.relative,
+            )
             return self._item(
                 hit,
                 band,
@@ -252,7 +284,9 @@ class Researcher:
             floor = self._settings.relevance_floor
             below_floor = band.score is None or band.score < floor
             reason = RejectReason.BELOW_FLOOR if below_floor else RejectReason.BELOW_BAND
-            self._rejected(course_id, topic_index, reason, band.relative)
+            self._rejected(
+                course_id, topic_index, provider=hit.provider, reason=reason, relative=band.relative
+            )
             return self._item(
                 hit,
                 band,
@@ -281,7 +315,13 @@ class Researcher:
         if content is None:
             return None  # a budget ended the pass; nothing to record
         if not content.text.strip():
-            self._rejected(course_id, topic_index, RejectReason.EMPTY_CONTENT, band.relative)
+            self._rejected(
+                course_id,
+                topic_index,
+                provider=hit.provider,
+                reason=RejectReason.EMPTY_CONTENT,
+                relative=band.relative,
+            )
             return self._item(
                 hit,
                 band,
@@ -300,7 +340,18 @@ class Researcher:
         if band.band is Band.ESCALATE:
             if usage.judgements >= self._settings.research_judgements_per_course:
                 self._budget_exhausted(course_id, BudgetKind.JUDGEMENTS)
-                self._rejected(course_id, topic_index, RejectReason.JUDGEMENT_FAILED, band.relative)
+                capped = (
+                    RejectReason.JUDGEMENT_CAP
+                    if hit.provider == "octen"
+                    else RejectReason.JUDGEMENT_FAILED
+                )
+                self._rejected(
+                    course_id,
+                    topic_index,
+                    provider=hit.provider,
+                    reason=capped,
+                    relative=band.relative,
+                )
                 return self._item(
                     hit,
                     band,
@@ -314,6 +365,7 @@ class Researcher:
             judge = Judge.MODEL
             verdict = await self._judge(
                 extract,
+                provider=hit.provider,
                 course_id=course_id,
                 topic_index=topic_index,
                 score_relative=band.relative,
@@ -329,7 +381,13 @@ class Researcher:
             if verdict is None:
                 # MR-AC-5. A check that could not be completed rejects. Nothing
                 # reaches the read list because a judgement failed.
-                self._rejected(course_id, topic_index, RejectReason.JUDGEMENT_FAILED, band.relative)
+                self._rejected(
+                    course_id,
+                    topic_index,
+                    provider=hit.provider,
+                    reason=RejectReason.JUDGEMENT_FAILED,
+                    relative=band.relative,
+                )
                 return self._item(
                     hit,
                     band,
@@ -342,7 +400,11 @@ class Researcher:
                 )
             if not verdict.relevant:
                 self._rejected(
-                    course_id, topic_index, RejectReason.JUDGEMENT_REJECTED, band.relative
+                    course_id,
+                    topic_index,
+                    provider=hit.provider,
+                    reason=RejectReason.JUDGEMENT_REJECTED,
+                    relative=band.relative,
                 )
                 return self._item(
                     hit,
@@ -364,6 +426,7 @@ class Researcher:
                 "judge": str(judge),
                 "score_relative": band.relative,
                 "domain_hash": domain_hash(domain),
+                "provider": hit.provider,
             },
         )
         return self._item(
@@ -392,6 +455,44 @@ class Researcher:
         reformulated: bool,
         usage: ResearchUsage,
     ) -> list[SearchHit]:
+        """ADR 0024 decision 3. Exa first; on an error or no hits, the same
+        query to Octen if a search remains under the course cap (the reserve
+        is Octen's to spend). Every provider call counts and is visible. If
+        both fail, Exa's error propagates, so the reformulation and the timer
+        retry run exactly as before."""
+        hits, error = await self._provider_call(
+            self._adapter, "exa", fallback=False, course_id=course_id, topic_index=topic_index,
+            query=query, attempt=attempt, reformulated=reformulated, usage=usage,
+        )  # fmt: skip
+        if (error is not None or not hits) and self.has_fallback:
+            if usage.searches < self._settings.research_searches_per_course:
+                assert self._fallback is not None  # noqa: S101  has_fallback checked it
+                fallback_hits, _ = await self._provider_call(
+                    self._fallback, "octen", fallback=True, course_id=course_id,
+                    topic_index=topic_index, query=query, attempt=attempt,
+                    reformulated=reformulated, usage=usage,
+                )  # fmt: skip
+                if fallback_hits:
+                    return fallback_hits
+            else:
+                self._budget_exhausted(course_id, BudgetKind.SEARCHES_COURSE)
+        if error is not None:
+            raise error
+        return hits
+
+    async def _provider_call(
+        self,
+        adapter: SearchAdapter,
+        provider: str,
+        *,
+        fallback: bool,
+        course_id: int | str,
+        topic_index: int,
+        query: str,
+        attempt: int,
+        reformulated: bool,
+        usage: ResearchUsage,
+    ) -> tuple[list[SearchHit], SearchError | None]:
         self._telemetry.emit(
             Event.SEARCH_ISSUED,
             {
@@ -399,10 +500,71 @@ class Researcher:
                 "topic_index": topic_index,
                 "attempt": attempt,
                 "reformulated": reformulated,
+                "provider": provider,
+                "fallback": fallback,
             },
         )
         usage.searches += 1
-        return await self._adapter.search(query, limit=self._settings.search_results_per_query)
+        began = time.monotonic()
+        error: SearchError | None = None
+        hits: list[SearchHit] = []
+        try:
+            hits = await adapter.search(query, limit=self._settings.search_results_per_query)
+        except SearchError as exc:
+            error = exc
+        hits = [replace(hit, provider=provider) for hit in hits]
+        outcome = (
+            "auth"
+            if isinstance(error, SearchAuthError)
+            else "transient"
+            if error is not None
+            else ("ok" if hits else "empty")
+        )
+        latency_ms = int((time.monotonic() - began) * 1000)
+        self._telemetry.emit(
+            Event.SEARCH_COMPLETED,
+            {
+                "course_id": str(course_id),
+                "topic_index": topic_index,
+                "provider": provider,
+                "fallback": fallback,
+                "outcome": outcome,
+                "hits": len(hits),
+                "latency_ms": latency_ms,
+            },
+        )
+        # Decision 3: the path is visible without PostHog. Never the query.
+        log.info(
+            "search provider call",
+            extra={
+                "provider": provider,
+                "fallback": fallback,
+                "outcome": outcome,
+                "hits": len(hits),
+                "latency_ms": latency_ms,
+            },
+        )
+        if isinstance(error, SearchAuthError):
+            await self._auth_failure(provider, error)
+        return hits, error
+
+    async def _auth_failure(self, provider: str, error: SearchAuthError) -> None:
+        """Decision 9. One deduplicated alert per provider; a failed Octen key
+        or balance turns the fallback off until restart."""
+        if provider == "octen":
+            self._fallback_disabled = True
+        if self._alerter is None:
+            return
+        try:
+            await self._alerter.raise_on_transition(
+                f"search_auth_failed_{provider}",
+                unhealthy=True,
+                alert_type=AlertType.SEARCH_AUTH,
+                subject=f"Wiser: the {provider} search key was refused",
+                body=f"Research uses the other provider or none until it is fixed. {error}",
+            )
+        except Exception:
+            log.exception("could not raise the search auth alert")
 
     async def _retry_with_reformulation(
         self,
@@ -423,7 +585,7 @@ class Researcher:
         """MR-AC-9. Exactly one reformulation: not two, and not zero."""
         if self._settings.research_searches_per_topic < 2:
             return []
-        if usage.searches >= self._settings.research_searches_per_course:
+        if usage.searches >= self._settings.research_searches_per_course - usage.fallback_reserve:
             self._budget_exhausted(course_id, BudgetKind.SEARCHES_COURSE)
             return []
         try:
@@ -481,10 +643,19 @@ class Researcher:
             self._budget_exhausted(course_id, BudgetKind.RETRIEVALS)
             return None
         usage.retrievals += 1
-        found = await self._adapter.contents([hit.url])
+        # Decision 3: Octen hits go straight to the direct fetch, never through
+        # Exa's contents endpoint, which is probably failing too.
+        adapter = self._fallback if hit.provider == "octen" and self._fallback else self._adapter
+        found = await adapter.contents([hit.url])
         content = found.get(hit.url)
         if content is None:
-            self._rejected(course_id, topic_index, RejectReason.NO_CONTENT, band.relative)
+            self._rejected(
+                course_id,
+                topic_index,
+                RejectReason.NO_CONTENT,
+                band.relative,
+                provider=hit.provider,
+            )
             return _UNRETRIEVABLE
         return content
 
@@ -503,6 +674,7 @@ class Researcher:
         deadline: float | None,
         run_id: uuid.UUID | None = None,
         correlation_id: str | None = None,
+        provider: str = "exa",
     ) -> RelevanceJudgement | None:
         self._telemetry.emit(
             Event.JUDGEMENT_ESCALATED,
@@ -510,6 +682,7 @@ class Researcher:
                 "course_id": str(course_id),
                 "topic_index": topic_index,
                 "score_relative": score_relative,
+                "provider": provider,
             },
         )
         usage.judgements += 1
@@ -567,10 +740,17 @@ class Researcher:
             score=band.score,
             score_relative=band.relative,
             retrieved_at=self._clock.now() if extract else None,
+            provider=hit.provider,
         )
 
     def _rejected(
-        self, course_id: int | str, topic_index: int, reason: RejectReason, relative: float | None
+        self,
+        course_id: int | str,
+        topic_index: int,
+        reason: RejectReason,
+        relative: float | None,
+        *,
+        provider: str = "exa",
     ) -> None:
         self._telemetry.emit(
             Event.CANDIDATE_REJECTED,
@@ -579,6 +759,7 @@ class Researcher:
                 "topic_index": topic_index,
                 "reason": str(reason),
                 "score_relative": relative,
+                "provider": provider,
             },
         )
 
