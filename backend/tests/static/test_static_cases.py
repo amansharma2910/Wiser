@@ -662,3 +662,19 @@ def test_the_adr_0015_token_path_is_gone():
     example = (REPO_ROOT / ".env.example").read_text()
     assert "WISER_GOOGLE_CLIENT_SECRET=" not in example
     assert "WISER_TOKEN_ENCRYPTION_KEY=" not in example
+
+
+def test_the_dashboard_is_same_origin_with_no_cors():
+    """DA-AC-18 and ADR 0022 decision 11: Caddy serves the static export and
+    proxies the API, the health view and the webhook; nothing adds CORS."""
+    caddyfile = (REPO_ROOT / "infra" / "Caddyfile").read_text()
+    assert "@backend path /api/* /health {$WISER_WEBHOOK_PATH:/telegram/webhook}" in caddyfile
+    assert "root * /srv/dashboard" in caddyfile
+    assert "try_files {path} {path}/index.html /index.html" in caddyfile
+    assert "Access-Control" not in caddyfile
+    dockerfile = (REPO_ROOT / "infra" / "caddy" / "Dockerfile").read_text()
+    assert "COPY --from=dashboard /dashboard/out /srv/dashboard" in dockerfile
+    for path in (ROOT / "src" / "wiser" / "api").rglob("*.py"):
+        assert "CORSMiddleware" not in path.read_text(), path
+    config = (REPO_ROOT / "dashboard" / "next.config.mjs").read_text()
+    assert 'output: "export"' in config

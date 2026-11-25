@@ -1,15 +1,28 @@
-# TLS termination for webhook mode and, from Phase 5, the dashboard.
-# Caddy obtains and renews certificates automatically.
+# TLS termination for webhook mode and the Phase 5 dashboard (ADR 0022).
+# Caddy obtains and renews certificates automatically. For a local run over
+# plain HTTP, set WISER_DOMAIN to http://localhost.
 #
-# Polling mode does not need this service at all.
+# Polling mode with no dashboard does not need this service at all.
 
 {$WISER_DOMAIN} {
 	encode gzip
 
-	# Telegram posts updates here. The handler persists and returns; it never
-	# processes before responding, so this path stays fast under a backlog.
-	reverse_proxy app:8000 {
-		header_up X-Real-IP {remote_host}
+	# The backend: the dashboard API, the health view, and the Telegram
+	# webhook. The webhook handler persists and returns; it never processes
+	# before responding, so this path stays fast under a backlog.
+	@backend path /api/* /health {$WISER_WEBHOOK_PATH:/telegram/webhook}
+	handle @backend {
+		reverse_proxy app:8000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Everything else is the dashboard's static export, same origin as the
+	# API, so no CORS headers are ever needed or sent.
+	handle {
+		root * /srv/dashboard
+		try_files {path} {path}/index.html /index.html
+		file_server
 	}
 
 	log {

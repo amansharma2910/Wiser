@@ -56,7 +56,13 @@ services:
       - internal
 
   caddy:
-    image: caddy:2-alpine
+    # ADR 0022 decision 11: Caddy with the dashboard's static export built in.
+    build:
+      context: .
+      dockerfile: infra/caddy/Dockerfile
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${WISER_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${WISER_SUPABASE_ANON_KEY:-}
     restart: unless-stopped
     # Only needed for webhook mode and the Phase 5 dashboard. Polling mode
     # needs no inbound port at all, which is why M1 is demonstrable on a
@@ -65,9 +71,9 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      WISER_DOMAIN: ${WISER_DOMAIN:-localhost}
+      WISER_DOMAIN: ${WISER_DOMAIN:-http://localhost}
+      WISER_WEBHOOK_PATH: ${WISER_WEBHOOK_PATH:-/telegram/webhook}
     volumes:
-      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
