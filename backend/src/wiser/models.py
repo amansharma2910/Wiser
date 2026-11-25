@@ -325,6 +325,10 @@ class TaskSlot(StrEnum):
     APPROVAL_INTENT = "approval_intent"
     VERIFY_INTENT = "verify_intent"
     VERIFY_GRADE = "verify_grade"
+    # Phase 5 (ADR 0021 decision 6). Not an OpenRouter call: the slot names
+    # the ledger row each ElevenLabs transcription writes, so voice spend is
+    # counted against the same ceilings as every model call.
+    TRANSCRIBE = "transcribe"
 
 
 class CostSource(StrEnum):

@@ -2540,4 +2540,7 @@ ALL_TABLES = (
     "calendar_connections",
     "nudges",
     "replan_proposals",
+    "settings",
+    "settings_changes",
+    "telegram_link",
 )

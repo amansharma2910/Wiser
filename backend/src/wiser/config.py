@@ -168,7 +168,9 @@ class Settings(BaseSettings):
     research_searches_per_topic: int = 2
     research_searches_per_course: int = 20
     research_retrievals_per_course: int = 40
-    research_judgements_per_course: int = 10
+    # Raised from 10 to 30 on 2026-11-25 (ADR 0024 decision 6), shared by
+    # both providers, so every unscored Octen hit can be judged in an outage.
+    research_judgements_per_course: int = 30
     # Parameter 19. Relative to the best score in the same result set, with an
     # absolute floor underneath, because Exa's score is query dependent. These
     # four are the least measured values in the system and are calibrated
@@ -243,6 +245,9 @@ class Settings(BaseSettings):
     verifier_confirm_minutes: int = 10  # 46
     replan_review_cap: int = 3  # 47
     verifier_max_searches: int = 1  # 48
+    # 48, amended by ADR 0024 decision 7: one more call, spendable only on
+    # the fallback provider, so with no Octen key nothing changes.
+    verifier_fallback_searches: int = 1  # 48
     verifier_max_fetches: int = 6  # 48
     # PRD section 5.3: the weekly re-plan. A week is 7 active days (ADR 0019).
     replan_interval_days: int = 7
@@ -259,6 +264,42 @@ class Settings(BaseSettings):
     google_calendar_base_url: str = "https://www.googleapis.com/calendar/v3"
     # A Fernet key. Losing it means reconnecting the calendar once (SP-AC-5).
     token_encryption_key: str = ""
+
+    # -------------------------------------- ADR 0006 Part 6, parameters 49-59
+    # Phase 5. Parameters 49 to 51 and 53 accepted with the voice-answers
+    # plan, 52 and 54 to 59 accepted as a set, all on 2026-11-25.
+    voice_confidence_threshold: float = 0.5  # 49, ADR 0021 decision 3
+    voice_max_duration_seconds: int = 180  # 50
+    voice_echo_chars: int = 200  # 51
+    elevenlabs_timeout_seconds: float = 30.0  # 52
+    voice_cost_usd_per_hour: Decimal = Decimal("0.20")  # 53
+    link_code_minutes: int = 10  # 54, ADR 0022 decision 8
+    link_code_max_attempts: int = 5  # 55
+    link_code_lockout_minutes: int = 15  # 56
+    jwks_cache_seconds: int = 600  # 57
+    octen_timeout_seconds: float = 15.0  # 58, ADR 0024
+    voice_run_budget_seconds: float = 60.0  # 59, ADR 0021 decision 12
+    voice_max_attempts: int = 2  # 59: one retry per transcription
+
+    # Phase 5 vendors, every one optional at startup (P5-AC-5).
+    # ElevenLabs speech to text (ADR 0021).
+    elevenlabs_api_key: str = ""
+    elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    voice_model: str = "scribe_v3"
+    voice_language: str = "en"
+    # Supabase Auth for the dashboard (ADR 0022 decision 7). The project URL
+    # gives the JWKS address and the expected issuer; the email is the only
+    # identity the API accepts.
+    supabase_url: str = ""
+    dashboard_email: str = ""
+    # Composio for the calendar connection (ADR 0023).
+    composio_api_key: str = ""
+    composio_base_url: str = "https://backend.composio.dev"
+    composio_auth_config_id: str = ""
+    composio_user_id: str = "wiser-learner"
+    # Octen as the search fallback (ADR 0024).
+    octen_api_key: str = ""
+    octen_base_url: str = "https://api.octen.ai"
 
     # Dev only. Makes the process behave as if it were this many hours later,
     # so manual testers can jump days (session-engine QA section). Refused in

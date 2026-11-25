@@ -143,6 +143,27 @@ class Event(StrEnum):
     ALTERNATIVES_OFFERED = "alternatives_offered"
     ALTERNATIVES_RESOLVED = "alternatives_resolved"
 
+    # docs/metrics/voice-answers_tracking_plan.md, five events.
+    VOICE_RECEIVED = "voice_received"
+    VOICE_TRANSCRIBED = "voice_transcribed"
+    VOICE_REJECTED = "voice_rejected"
+    VOICE_REFUSED = "voice_refused"
+    VOICE_FAILED = "voice_failed"
+
+    # docs/metrics/dashboard_tracking_plan.md, nine events.
+    DASHBOARD_SIGNIN_CHECKED = "dashboard_signin_checked"
+    TELEGRAM_LINK_REQUESTED = "telegram_link_requested"
+    TELEGRAM_LINK_COMPLETED = "telegram_link_completed"
+    TELEGRAM_LINK_FAILED = "telegram_link_failed"
+    DASHBOARD_VIEW_OPENED = "dashboard_view_opened"
+    SETTINGS_CHANGE_SUBMITTED = "settings_change_submitted"
+    SETTINGS_CHANGE_APPLIED = "settings_change_applied"
+    CALENDAR_CONNECT_STARTED = "calendar_connect_started"
+    CALENDAR_CONNECT_FAILED = "calendar_connect_failed"
+
+    # docs/metrics/search-fallback_tracking_plan.md, one event.
+    SEARCH_COMPLETED = "search_completed"
+
 
 # Constraint 4. Anything matching these names is stripped before emission,
 # as a backstop against a careless call site.
@@ -180,6 +201,14 @@ FORBIDDEN_PROPERTIES = frozenset(
         "summary",
         "attendees",
         "description",
+        # Phase 5. Nothing spoken, and no credential the dashboard handles,
+        # leaves the process (VA-AC-15, the dashboard tracking plan).
+        "transcript",
+        "audio",
+        "file_id",
+        "token",
+        "code",
+        "link_code",
     }
 )
 

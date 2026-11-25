@@ -207,10 +207,12 @@ class TestCase5BudgetArithmetic:
         return Settings(_env_file=None)
 
     def test_the_four_caps_are_the_documented_values(self, settings):
+        """Judgements changed from 10 to 30 in Phase 5 (ADR 0024 decision 6,
+        SF-AC-5), shared by Exa and the Octen fallback."""
         assert settings.research_searches_per_topic == 2
         assert settings.research_searches_per_course == 20
         assert settings.research_retrievals_per_course == 40
-        assert settings.research_judgements_per_course == 10
+        assert settings.research_judgements_per_course == 30
 
     @pytest.mark.parametrize(
         ("used", "cap", "exhausted"),

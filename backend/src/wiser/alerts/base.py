@@ -36,6 +36,12 @@ class AlertType(StrEnum):
     DAILY_SPEND = "daily_spend"
     # Phase 3, slot-picker M10 and SP-AC-5. Once per token failure.
     CALENDAR_DISCONNECTED = "calendar_disconnected"
+    # Phase 5. A rejected vendor key will not fix itself, so each raises one
+    # deduplicated alert (ADR 0021 decision 10, ADR 0024 decision 9).
+    SPEECH_AUTH = "speech_auth"
+    SEARCH_AUTH = "search_auth"
+    CALENDAR_REVOKE_FAILED = "calendar_revoke_failed"
+    SETTINGS_UNREADABLE = "settings_unreadable"
 
 
 @dataclass

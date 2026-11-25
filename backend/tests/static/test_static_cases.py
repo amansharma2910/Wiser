@@ -584,3 +584,48 @@ def test_the_phase_four_eval_sets_are_shaped_for_their_gates():
         assert message["item"] is None or 1 <= message["item"] <= size
     for data in (sources, approvals, intents):
         assert isinstance(data["confirmed"], bool)
+
+
+def test_the_env_example_documents_every_phase_five_setting():
+    """ADR 0006 Part 6 and P5-AC-3, the same rule as Phases 2 to 4."""
+    from wiser.config import Settings
+
+    example = (REPO_ROOT / ".env.example").read_text()
+    phase_five = {
+        "verifier_fallback_searches",
+        "elevenlabs_api_key",
+        "elevenlabs_base_url",
+        "voice_model",
+        "voice_language",
+        "voice_confidence_threshold",
+        "voice_max_duration_seconds",
+        "voice_echo_chars",
+        "elevenlabs_timeout_seconds",
+        "voice_cost_usd_per_hour",
+        "voice_run_budget_seconds",
+        "voice_max_attempts",
+        "supabase_url",
+        "dashboard_email",
+        "jwks_cache_seconds",
+        "link_code_minutes",
+        "link_code_max_attempts",
+        "link_code_lockout_minutes",
+        "composio_api_key",
+        "composio_base_url",
+        "composio_auth_config_id",
+        "composio_user_id",
+        "octen_api_key",
+        "octen_base_url",
+        "octen_timeout_seconds",
+    }
+    assert phase_five <= set(Settings.model_fields), "a setting was renamed"
+    missing = [name for name in sorted(phase_five) if f"WISER_{name.upper()}=" not in example]
+    assert not missing, f".env.example does not document: {missing}"
+
+
+def test_the_phase_five_scrub_list_covers_speech_and_credentials():
+    """VA-AC-15 and P5-AC-4: nothing spoken, and no credential the dashboard
+    handles, can leave the process as a telemetry property."""
+    from wiser.telemetry.base import FORBIDDEN_PROPERTIES
+
+    assert {"transcript", "audio", "file_id", "token", "code", "link_code"} <= FORBIDDEN_PROPERTIES
