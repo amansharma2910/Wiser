@@ -34,9 +34,13 @@ Every provider call increments `usage.searches`, emits `search_issued` and
 `search_completed` with `provider` and `fallback`, and writes one INFO log
 line, `search provider call`, with provider, fallback flag, outcome, hit count
 and latency, never the query. Hits are tagged with their provider. If Octen
-also fails or is empty after an Exa error, Exa's error propagates, so the
-planner's and verifier's existing timer retries run unchanged; if both were
-merely empty, the existing reformulation runs.
+also fails after an Exa error, or no search remains for it, Exa's error
+propagates, so the planner's and verifier's existing timer retries run
+unchanged. If Octen answers with nothing, after an Exa error or an empty Exa
+answer, the result is empty and the existing reformulation runs (SF-AC-7,
+fixed 2026-11-25: docs/fixes/fix_plan_octen-empty-after-exa-error.md). In the
+verifier the reformulation is refused by the reserve, so it reports that no
+alternative passed its checks.
 
 **Scoring.** An Octen result set skips `band_result_set`: every hit enters at
 the escalate band and, after dedup, the domain cap and retrieval, goes to the

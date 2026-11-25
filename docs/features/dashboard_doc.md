@@ -84,6 +84,9 @@ before the refusal is raised. Until linked, course, settings and calendar
 routes answer 409.
 
 **Views.** Read-only routes on repository readers, never taking the run lock.
+The overview shows sessions completed of planned (PRD section 4), counted as
+the weekly summary counts them: completed sessions out of the course's
+estimated days.
 Topic status is derived from sessions. Mastery's weak flag comes from
 `replan.rules.current_weak_topics`, the same function the weekly summary
 uses. Each view takes `?course_id` for a past course.
