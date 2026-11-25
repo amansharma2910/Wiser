@@ -88,6 +88,17 @@ owners), state-first routing (an open question or a ready reply at the
 check-in, always this engine), the re-plan approval gate, the verify intent
 gate, and then this engine.
 
+**As extended in Phase 5** (ADRs 0021, 0022): a voice stage runs before the
+router for every Telegram voice message and either replies or routes a copy
+whose text is the transcript and whose payload is marked `spoken`
+(docs/features/voice-answers_doc.md). A spoken message never reaches the
+re-plan approval gate, and a spoken multiple choice answer goes through
+`normalise_spoken_choice` (an ambiguous one gets `SPOKEN_CHOICE_UNCLEAR` and
+does not use the re-ask). Internal events with owner `settings` and timers of
+kind `settings` go to the settings owner (docs/features/dashboard_doc.md),
+which calls this engine's `repick_checkin` after a schedule or calendar
+change.
+
 ### The session machine
 
 The same shape as the planner (ADR 0007): a `learning_sessions` row per
@@ -155,7 +166,7 @@ trigger.
 
 | File | What it holds |
 | :---- | :---- |
-| `backend/src/wiser/worker/handler.py` | The router, `Handler(planner, sessions, *, nudges, replans, verifier)` |
+| `backend/src/wiser/worker/handler.py` | The router, `Handler(planner, sessions, *, nudges, replans, verifier, voice, settings_owner)` |
 | `backend/src/wiser/session/service.py` | `SessionEngine`: the machine, commands, closing, ending |
 | `backend/src/wiser/session/state.py` | Command table, routing predicates, topic mapping, missed rule, projected end, Leitner arithmetic, multiple choice grading, fact redaction |
 | `backend/src/wiser/session/copy.py` | Everything the engine says |

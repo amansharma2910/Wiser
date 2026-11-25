@@ -49,7 +49,9 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
 - **Alternatives** come from the planner's own researcher, with the course's
   seen URLs and domain counts, and parameter 48 enforced by starting the
   researcher's usage counters one search and six fetches short of their
-  per-course limits. Candidates are held in the pending request until
+  per-course limits. Since Phase 5, when an Octen fallback is configured,
+  one more search is held in reserve for Octen alone (ADR 0024 decision 7),
+  so a verification can fall back but never reformulates with that call. Candidates are held in the pending request until
   picked. A confirmed one is inserted with `course_id` and `topic_id` under
   the course's planner session, followed by a new approved syllabus version
   and a course file entry.
@@ -92,7 +94,8 @@ picks "1", "2", "both" or "none", and confirmed ones join the topic.
   `core_ideas`, `verdict_model`, `verified_at`, `not_recommended`.
 - **Settings**: `WISER_VERIFIER_ALTERNATIVES` (2),
   `WISER_VERIFIER_CONFIRM_MINUTES` (10), `WISER_VERIFIER_MAX_SEARCHES` (1),
-  `WISER_VERIFIER_MAX_FETCHES` (6).
+  `WISER_VERIFIER_MAX_FETCHES` (6), `WISER_VERIFIER_FALLBACK_SEARCHES` (1,
+  Phase 5).
 - **Telemetry**: `verify_requested`, `verify_confirmation_offered`,
   `source_verified`, `source_unreadable`, `alternatives_offered`,
   `alternatives_resolved`, and the course planner's

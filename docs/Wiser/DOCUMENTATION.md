@@ -1,9 +1,10 @@
 # Wiser Documentation
 
-Last updated: 2026-11-24, after the Phase 4 implementation on
-`feat/accountability`: nudges, the weekly summary and re-plan, and the
-material verifier. Phases 3 and 4 are built but unshipped, and nothing in
-either has run against the real vendors yet.
+Last updated: 2026-11-25, after the Phase 5 implementation on
+`feat/surfaces`: voice answers, the dashboard with the settings record and
+the Composio calendar connection, and the Octen search fallback. Phases 3 to
+5 are built but unshipped, and nothing from Phase 2 on has run against the
+real vendors yet. Previously 2026-11-24, after Phase 4.
 
 Wiser is an always-on learning agent for a single user. One short topic
 becomes a planned course, and the agent keeps the learner on track over
@@ -27,8 +28,8 @@ This is a monorepo. Every service Wiser needs lives here.
 
 ```
 backend/          the Python application, below
-dashboard/        reserved for the Next.js dashboard. Phase 5, not started
-infra/            Caddy configuration
+dashboard/        Phase 5, ADR 0022. The Next.js dashboard, a static export
+infra/            Caddyfile, and caddy/Dockerfile, which builds the dashboard into Caddy
 docs/             PRD, plans, ADRs, metrics, features, roadmap
 docker-compose.yml   orchestrates every service, so it stays at the root
 .env.example      one environment file for every service
@@ -81,8 +82,9 @@ backend/src/wiser/
                        slots.py (the slot picker), memory.py (recall, sync,
                        forget), entries.py (course file entries by marker),
                        prompts.py, schemas.py, copy.py
-  calendar/            Phase 3, ADR 0015. base.py (the port), google.py,
-                       tokens.py (Fernet), fake.py
+  calendar/            Phase 3, ADR 0015; since Phase 5, ADR 0023. base.py
+                       (the port), composio.py, actions.py (connect, status,
+                       disconnect), fake.py
   memory/              Phase 3, ADR 0013. base.py (the port), mem0.py, fake.py
   cli_learning.py      Phase 3 operator commands, registered by cli.py
 
@@ -100,6 +102,19 @@ backend/src/wiser/
   cli_accountability.py  Phase 4 operator commands and eval gates, registered
                        by cli.py
 
+  speech/              Phase 5, ADR 0021. base.py (the port), elevenlabs.py,
+                       fake.py, stage.py (the voice stage before the router)
+  settings_record.py   Phase 5, ADR 0022. The live settings holder and the
+                       settings owner
+  schedule_rules.py    Phase 5. The one validation rule for the schedule
+                       settings, shared by startup and the dashboard
+  schedule_names.py    Phase 5. The settings owner and timer kind names
+  api/auth.py          Phase 5. Supabase token verification
+  api/dashboard.py     Phase 5. Every /api/dashboard route
+  research/octen.py    Phase 5, ADR 0024. The fallback search adapter
+  research/fetch.py    Phase 5. The direct page fetch both adapters share
+  cli_surfaces.py      Phase 5 operator commands, registered by cli.py
+
   verify.py            assisted live verification against the real Bot API
   faults.py            deliberate crash points for manual tests 6, 7, 15
                        and 24
@@ -108,16 +123,20 @@ backend/src/wiser/
 ```
 backend/migrations/versions/   Alembic. 0001_event_backbone.py,
                                0002_planned_course.py, 0003_active_days.py,
-                               0004_learning_loop.py, 0005_accountability.py
+                               0004_learning_loop.py, 0005_accountability.py,
+                               0006_surfaces.py
 backend/evals/                 the labelled sets: grading_set.json (grade-eval),
                                and, drafted 2026-11-24 and unconfirmed,
                                source_set.json, approval_set.json and
-                               verify_intent_set.json (Phase 4 gates)
+                               verify_intent_set.json (Phase 4 gates), and from
+                               Phase 5 ten spoken items in grading_set.json and
+                               voice_set_labels.json (voice gates)
 backend/tests/                 unit, integration, contract, static, plus support
 backend/scripts/               entrypoint, backup, restore, secret scan
 ```
 
-101 Python modules, about 22,200 lines of source and 14,000 lines of tests.
+115 Python modules, about 25,700 lines of source and 16,600 lines of tests,
+plus the dashboard's few hundred lines of JavaScript.
 The Phase 2, 3 and 4 packages are shared layers, not modules: they sit
 below `api`, `scheduler`, `worker` and `sender` in the dependency map and
 never import any of them.
@@ -139,18 +158,25 @@ keep a later split a Compose change rather than a rewrite.
 | greenlet | 3.5.6 | Transitive, required by SQLAlchemy's asyncio support |
 | pydantic | 2.14.3 | Payload and configuration validation |
 | pydantic-settings | 2.16.3 | Environment configuration |
-| httpx | 0.28.1 | Outbound HTTP to Telegram, Resend, PostHog, OpenRouter and Exa. Async |
+| httpx | 0.28.1 | Outbound HTTP to Telegram, Resend, PostHog, OpenRouter, Exa, mem0, and from Phase 5 ElevenLabs, Composio, Octen and the Supabase key set. Async |
 | langgraph | 1.2.23 | Phase 2, ADR 0007. Orchestrates inside one planner step, with no checkpointer |
-| cryptography | 50.0.2 | Phase 3, ADR 0015. Fernet encryption of the stored calendar refresh token. Brings cffi 2.1.1 and pycparser 3.12 |
+| pyjwt[crypto] | 2.15.1 | Phase 5, ADR 0022. Verifies Supabase access tokens (ES256, RS256) |
+| cryptography | 50.0.2 | Required by pyjwt's crypto extra. Its Phase 3 use, Fernet for the calendar token, was removed with ADR 0023. Brings cffi 2.1.1 and pycparser 3.12 |
 
 Development only: pytest 9.2.0, pytest-asyncio 1.5.0, ruff 0.17.5,
 import-linter 2.16.
 
+The dashboard (`dashboard/package.json`, pinned, with a committed
+`package-lock.json`): next 16.4.5 (static export only), react and react-dom
+19.3.1, @supabase/supabase-js 2.119.0. Built in the Caddy image with Node 22;
+no Node process runs in production.
+
 Managed by uv with a committed lockfile (ADR 0006), so a rebuild months from
 now resolves the same versions.
 
-**There is still no vendor SDK.** PostHog, Resend, Telegram, OpenRouter,
-Exa, mem0 and Google Calendar are all hand-rolled on httpx, each behind a protocol with a fake beside
+**There is still no vendor SDK in the backend.** PostHog, Resend, Telegram,
+OpenRouter, Exa, mem0, ElevenLabs, Composio and Octen are all hand-rolled on
+httpx, each behind a protocol with a fake beside
 it. Every one of them is a handful of HTTP calls, and a thin adapter is
 cheaper than a dependency plus its transitive tree.
 
@@ -198,7 +224,7 @@ and as automated test case 24.
                      Postgres
 ```
 
-Nine contracts hold:
+Eleven contracts hold:
 
 1. **AC-23**: `api`, `scheduler`, `worker` and `sender` are independent.
 2. **Shared layers never import a module.** The arrow points one way only.
@@ -208,18 +234,29 @@ Nine contracts hold:
    adapter, and it injects it.
 4. **M3** (Phase 2): the processing core never imports `gateway.openrouter`.
 5. **M1** (Phase 2): the processing core never imports `research.exa`.
-6. **SP-M11** (Phase 3): the processing core never imports `calendar.google`.
+6. **SP-M11** (Phase 3): the processing core never imports the calendar
+   vendor, `calendar.composio` since ADR 0023.
 7. **ML-AC-10** (Phase 3): the processing core never imports `memory.mem0`.
 8. **P4-AC-7** (Phase 4): `nudge`, `replan` and `verifier` are independent of
    one another.
 9. **P4-AC-7** (Phase 4): no Phase 4 owner, nor `owner_support`, imports
    `session.service`. They may read `session.state`.
+10. **P5-AC-3** (Phase 5): the processing core never imports
+    `speech.elevenlabs`.
+11. **P5-AC-3** (Phase 5): the processing core never imports
+    `research.octen`.
+
+The shared layers in contract 2 gain `speech`, `settings_record`,
+`schedule_rules` and `schedule_names`.
 
 `wiser.session` and the four Phase 4 modules are in the processing-core
-source list of every vendor contract. The last five are the same rule applied to five vendors, and they are the
-reason a Phase 5 WhatsApp channel, a different model provider or the Octen
-search fallback are each an added implementation rather than a change to any
-caller. All nine run in pre-commit, in CI, and as static test cases.
+source list of every vendor contract. Contracts 3 to 7, 10 and 11 are the
+same rule applied to seven vendors: a WhatsApp channel or a different model
+provider would be an added implementation rather than a change to any
+caller. The Octen fallback is the one exception by design: ADR 0024 put it
+inside the researcher's search step, where the budget count and telemetry
+already were, so the researcher changed. All eleven run in pre-commit, in
+CI, and as static test cases.
 
 ## Setup and Run Instructions
 
@@ -233,6 +270,13 @@ Four accounts, all free at this volume:
 3. A Resend account for alert email (optional; alerts are logged without it).
 4. A PostHog project in the **US** region (optional; emission is disabled
    without a key).
+
+From Phase 5, four more, each optional (P5-AC-5): an ElevenLabs key (voice
+answers; without it voice replies "please type"), a Supabase project with
+email sign-in, sign-up off and your user created (the dashboard; without it
+the dashboard API answers 503), a Composio account with a Google Calendar
+auth config (without it check-ins use the fixed slot), and an Octen key (the
+search fallback). The dashboard needs a host with a domain and TLS.
 
 No SIM, no subscription, and no host. Polling mode needs none of them.
 
@@ -270,6 +314,13 @@ only from the Compose network, which is M17. Caddy is only needed for webhook
 mode and the Phase 5 dashboard, so `docker compose up -d db app` is enough in
 polling mode.
 
+Since Phase 5 the `caddy` service is built (`infra/caddy/Dockerfile`): a
+Node stage builds the dashboard's static export with `WISER_SUPABASE_URL`
+and `WISER_SUPABASE_ANON_KEY` as build arguments, and Caddy serves it and
+proxies `/api/*`, `/health` and the webhook path to the app. Rebuild it after
+changing either value: `docker compose build caddy`. For a local run over
+plain HTTP, set `WISER_DOMAIN=http://localhost` (the Compose default).
+
 The image creates `/var/lib/wiser/courses` owned by the non-root user it runs
 as, because Docker initialises a new named volume from the image's contents
 and ownership. A volume created before that change stays root-owned and the
@@ -300,10 +351,8 @@ drain procedure.
 | `wiser spend --days 30` | Model spend by day and by course, with an unpriced-call count |
 | `wiser research --concept X --topic T` | One research pass, printing every decision, reason and relative score |
 | `wiser plan-course --concept X` | A whole course end to end with no Telegram, driving the real worker |
-| `wiser connect-calendar` | The loopback OAuth flow for Google free and busy times; stores the refresh token encrypted. `--generate-key` prints a `WISER_TOKEN_ENCRYPTION_KEY` |
-| `wiser disconnect-calendar` | Revokes the token at Google and deletes it, even if the revoke fails |
-| `wiser next-slots` | The next seven check-in picks with their source. Manual test 16 |
-| `wiser grade-eval` | The labelled grading set through the real grader; exits non-zero below 17 of 20. Manual test 17 |
+| `wiser next-slots` | The next seven check-in picks with their source. `--record-fixture PATH` writes tomorrow's raw Composio free and busy response, ids redacted, for the DA-AC-19 contract test. Manual tests 16 and 44 |
+| `wiser grade-eval` | The labelled grading set through the real grader; exits non-zero below 17 of 20. `--spoken` runs the ten spoken items against 8 of 10. Manual tests 17 and 40 |
 | `wiser run-session` | Brings the next check-in forward and drives one session at the terminal |
 | `wiser nudge-log` | Every nudge for the live course (or `--course N`), sent or dropped, with its policy. Nudge-policy S2 |
 | `wiser replan-preview` | A re-plan for the live course from the real gateway, validated, nothing stored or sent. Weekly-replan S2 |
@@ -311,6 +360,9 @@ drain procedure.
 | `wiser verify-eval` | The MV-AC-13 gate: the source set through the real grader; exits 1 below 8 of 10. Manual test 35 |
 | `wiser approval-eval` | The WR-AC-10 gate: the reply set through the approval classifier; exits 1 on any false approval. Manual test 35 |
 | `wiser verify-intent-eval` | MV-AC-14, advisory: verify-request recognition accuracy |
+| `wiser transcribe FILE` | Phase 5. One local recording through ElevenLabs: transcript, confidence, duration |
+| `wiser voice-eval DIR` | Phase 5, VA-AC-17 gate: twenty labelled recordings against the confidence threshold. Manual test 40 |
+| `wiser octen-search QUERY` | Phase 5, search S1: one query against Octen alone, each hit fetched and judged. Manual test 45 |
 | `wiser dev-seed-progress --sessions 7 --band wrong` | Dev only. Marks the next sessions completed on past days and back-dates approval, so a weekly message falls due at once. Refused in production. Manual test 31 |
 
 `wiser delete-webhook --drop-pending` exists but discards queued updates.
@@ -493,7 +545,7 @@ record, always.
 ### Schema
 
 Four backbone tables from ADR 0001, one operational table, seven from
-Phase 2, six from Phase 3 and two from Phase 4.
+Phase 2, six from Phase 3, two from Phase 4 and three from Phase 5.
 
 | Table | Holds |
 | :---- | :---- |
@@ -512,9 +564,12 @@ Phase 2, six from Phase 3 and two from Phase 4.
 | `quiz_questions`, `quiz_answers` | Each question with its format, answer key, rubric and source read list item; each answer with its band, score, study day and week, grading attempts and any dispute |
 | `review_state` | Leitner box, due date, last band and last format per topic |
 | `learner_facts` | Misconceptions, explanations that worked and preferences. The record; mem0 holds a searchable copy, with sync and delete state as columns |
-| `calendar_connections` | The single Fernet-encrypted refresh token and whether a reconnect was requested |
+| `calendar_connections` | Since ADR 0023, the single Composio connection: connected and pending account ids, the Composio user id, and whether a reconnect was requested. No token |
 | `nudges` | Phase 4. One row per nudge level per stall, sent or dropped, with its policy ID. The log Phase 6 experiments read |
 | `replan_proposals` | Phase 4. Each proposed re-plan with its trigger and status. One pending per course, by partial unique index |
+| `settings` | Phase 5, ADR 0022. The single settings row: timezone (and a pending one with its date), quiet hours, check-in window, fixed slot, version. The environment only seeds it |
+| `settings_changes` | Phase 5. The audit trail of every settings change and timezone fold, old and new values |
+| `telegram_link` | Phase 5. The single dashboard link: a salted code hash, expiry, attempts, lockout, and once linked the Supabase subject |
 
 Two Phase 1 columns were added in migration 0002: `events.available_at`, which
 gives the retry path its backoff, and the widened `events.source` check
@@ -537,6 +592,15 @@ one pending request, the weekly clock, the review cap and the first
 approval's planned count and end date (backfilled from current values, and
 never changed after). `learning_sessions` gains `last_progress_at`, and
 `read_list_items` gains the verdict columns and `not_recommended`.
+
+Migration 0006 (Phase 5) adds `settings` (seeded from the environment),
+`settings_changes` and `telegram_link`; the transcript columns on `events`
+(`transcript`, `transcript_confidence`, `transcript_vendor`,
+`voice_duration_secs`); `read_list_items.provider`, backfilled to `exa`; and
+moves `calendar_connections` to Composio: the token column is dropped and an
+existing row is kept with no account, so the learner is asked once to
+reconnect from the dashboard. Its downgrade restores the Phase 4 schema and
+deletes any calendar connection.
 
 ### Deliberate crash points
 
@@ -574,6 +638,10 @@ docker compose run --rm -e WISER_FAULT_INJECTION=crash_after_send app python -m 
 ```
 
 ### Suppressing quiet hours for a test
+
+Since Phase 5 the window comes from the settings row (ADR 0022), and
+`WISER_QUIET_HOURS_START` and `_END` only seed it; this override stays an
+environment-only debug switch applied on top of the row.
 
 The default window is 22:00 to 08:00 local, which means the send path cannot
 be exercised by hand during the hours a developer is most likely to be
@@ -613,7 +681,7 @@ move `send_after` back by hand for the existing rows.
 Both are ports with null implementations, so the system runs end to end with
 neither configured.
 
-- **Telemetry** emits the event taxonomy (91 events as of Phase 4) to
+- **Telemetry** emits the event taxonomy (106 events as of Phase 5) to
   PostHog Cloud US. The
   tracking plan names the implementation call site for every event, so drift
   between the two is visible.
@@ -703,6 +771,40 @@ research retry schedule instead of giving up at once.
 **Still open:** a person must confirm the three labelled sets before the
 gates mean anything, and nothing in Phase 4 has run against the real
 vendors. The Could items were not built.
+
+### Phase 5: surfaces
+
+Built 2026-11-25 against ADRs 0021 to 0024 and ADR 0006 Part 6. Feature docs:
+docs/features/voice-answers_doc.md, dashboard_doc.md and
+search-fallback_doc.md; the slot-picker doc covers the Composio move.
+
+- **A voice stage before the router.** For each Telegram voice message the
+  handler runs `VoiceStage.prepare`: duration cap, the typed-reply guard,
+  the spend scope and its ceiling, the run's voice budget, then download,
+  ElevenLabs transcription, a ledger row on the `transcribe` slot, and a
+  confidence gate. It replies, or routes a copy whose text is the transcript
+  and whose payload is marked `spoken`.
+- **The settings record.** One Postgres row holds timezone, quiet hours, the
+  check-in window and the fixed slot. `LiveSettings` writes its values into
+  the shared `Settings` object in place at startup and after every applied
+  change (through `RunOutcome.after_commit`), so the forty-odd readers kept
+  their signatures. It depends on the single process of ADR 0002.
+- **A `settings` owner and timer kind on the router.** Dashboard requests
+  arrive as internal `settings` events and are applied under the run lock:
+  settings changes (with held messages recomputed and the next check-in
+  re-picked by a write that only replaces a still-pending timer), the
+  Telegram link code, and the calendar connection. A pending timezone folds
+  on a `settings` timer at the next local midnight.
+- **The dashboard API** under `/api/dashboard` in the existing FastAPI app,
+  with Supabase tokens verified by PyJWT against the JWKS; reads never take
+  the run lock. The front end is a static export served by Caddy on the same
+  origin.
+- **Composio** replaces the Google OAuth code and the token cipher; the
+  calendar port takes a connection reference.
+- **The Octen fallback** lives in the researcher's search step: Exa first,
+  Octen on an error or no hits, every provider call counted and logged,
+  Octen hits judged by the model within a shared cap of 30.
+- Every Phase 5 vendor is optional at startup (P5-AC-5).
 
 ### What Phase 3 inherited
 

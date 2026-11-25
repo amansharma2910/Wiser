@@ -34,6 +34,9 @@ that justified accepting it is.
 
 1. **Deduplication and the domain cap.** Free, so first.
 2. **The band rule.** Also free: the score arrived with the search result.
+   An Octen result set, from the Phase 5 fallback, has no score and skips
+   the bands: every hit goes to the model judgement (ADR 0024,
+   docs/features/search-fallback_doc.md).
 3. **Retrieval.** One round trip, and only for candidates that could still be
    accepted.
 4. **The model judgement.** Paid, and only at the margin.
@@ -106,7 +109,9 @@ to bound, and counting one would exhaust the budget for work never done.
 | `backend/src/wiser/research/base.py` | The `SearchAdapter` protocol and the error taxonomy |
 | `backend/src/wiser/research/bands.py` | The band rule, URL canonicalisation, the domain rule, the extract cap. Pure |
 | `backend/src/wiser/research/service.py` | `Researcher`: the gates, the budgets, the telemetry |
-| `backend/src/wiser/research/exa.py` | The only module that knows what an Exa response looks like, including S1's direct-fetch fallback |
+| `backend/src/wiser/research/exa.py` | The only module that knows what an Exa response looks like; S1's direct-fetch fallback calls the shared `fetch.py` |
+| `backend/src/wiser/research/fetch.py` | `fetch_page`, the direct fetch shared with the Octen adapter since Phase 5 |
+| `backend/src/wiser/research/octen.py` | The Octen fallback adapter (Phase 5, ADR 0024) |
 | `backend/src/wiser/research/fake.py` | `FakeSearchAdapter` with scripted result sets |
 | `backend/src/wiser/research/schemas.py` | `RelevanceJudgement` and `ReformulatedQuery`, both deliberately tiny |
 
@@ -209,7 +214,8 @@ parameter order cannot create a second key.
 
 ### 4. The direct-fetch fallback is crude on purpose
 
-`_fetch_directly` strips script and style blocks, removes tags and collapses
+`fetch_page` (in `research/fetch.py` since Phase 5, called by `_fetch_directly`)
+strips script and style blocks, removes tags and collapses
 whitespace. A readability dependency would do better, and the extract exists
 to ground a quiz rather than to be rendered. A page this cannot read usefully
 ends up with empty text and is rejected by the retrieval gate, which is the

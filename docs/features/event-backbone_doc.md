@@ -11,7 +11,8 @@ exactly once, and any reply goes out through an outbox that will not send at
 02:00 and will not send twice.
 
 There is no learning content. The visible behaviour is an echo, a voice
-message acknowledgement, and a `/timer <seconds>` command that schedules a
+message acknowledgement (only when no voice stage is built; since Phase 5 the
+runtime always builds one, see docs/features/voice-answers_doc.md), and a `/timer <seconds>` command that schedules a
 follow-up. That is enough to exercise every path the later phases depend on.
 
 ## Status Against the Plan
@@ -134,6 +135,7 @@ async def fetch_updates(*, offset: int | None, timeout: int) -> list[NormalisedU
 async def set_webhook(url: str, *, secret_token: str | None = None) -> None
 async def delete_webhook(*, drop_pending_updates: bool = False) -> None
 async def transport_health() -> TransportHealth
+async def download_voice(file_id: str) -> bytes  # Phase 5, ADR 0021; raises VoiceUnavailable
 async def close() -> None
 ```
 
@@ -185,7 +187,7 @@ LangGraph agent and changes nothing about the transaction boundaries.
 | M17 | Compose, Postgres not internet reachable | `docker-compose.yml`, `backend/Dockerfile`, `infra/Caddyfile` | live stack check, 2026-11-18 |
 | M18 | Fake channel adapter | `channels/fake.py` | every integration test |
 | M19 | Transport equivalence | no transport column; one normaliser | case 14 (AC-24) |
-| S1 | Voice `file_id` persisted | `events.voice_file_id`, `handler.VOICE_NOTE` | cases 14, 20 |
+| S1 | Voice `file_id` persisted | `events.voice_file_id` (and `voice_duration_secs` since Phase 5), `handler.VOICE_NOTE` when no voice stage is built | cases 14, 20 |
 | S2 | Structured logs with a correlation ID | `logging.py`, `correlation_id` columns | manual test 1 |
 | S3 | Daily backup, restore executed once | `backend/scripts/backup.sh`, `backend/scripts/restore.sh`, Compose profile | drill executed 2026-11-18 |
 | S4 | Health endpoint | `api/app.py` `/health` | AC-22 tests |

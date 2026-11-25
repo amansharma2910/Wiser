@@ -38,7 +38,9 @@ topics to the first box (docs/features/weekly-replan_doc.md).
   item it was written from (M4).
 - **Grading.** Multiple choice accepts the letter in either case or the
   option's text; an unreadable answer is asked again once, then graded wrong
-  by rule. An empty or "I don't know" answer is graded wrong by rule with the
+  by rule. A spoken answer (Phase 5) is normalised first ("option B", "bee");
+  one that still names no single option is asked again without using the
+  re-ask, and is never graded wrong for it. An empty or "I don't know" answer is graded wrong by rule with the
   reference explanation. Free text queues a grading continuation; the grader
   returns the band, feedback and an optional misconception. A band lands only
   once, from the grader (QE-AC-6). Each grade stores its study day and study
@@ -50,7 +52,9 @@ topics to the first box (docs/features/weekly-replan_doc.md).
   regrade.
 - **Evaluation.** `wiser grade-eval` runs `backend/evals/grading_set.json`
   (20 answers, 7 correct, 7 partial, 6 wrong, three topics) through the real
-  grader and exits non-zero below 17 of 20.
+  grader and exits non-zero below 17 of 20. Since Phase 5 the set also holds
+  ten items tagged `spoken`, run alone by `wiser grade-eval --spoken` against
+  a gate of 8 of 10 (voice-answers M15).
 
 ## Key Files and Entry Points
 
