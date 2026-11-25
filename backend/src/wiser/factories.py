@@ -48,6 +48,7 @@ from wiser.replan.service import Replanner
 from wiser.research.base import SearchAdapter
 from wiser.research.exa import ExaAdapter
 from wiser.research.fake import FakeSearchAdapter
+from wiser.research.ledger import SearchLedger
 from wiser.research.octen import OctenAdapter
 from wiser.research.service import Researcher
 from wiser.session.memory import LearnerMemory
@@ -210,6 +211,7 @@ def build_planner(
         telemetry=telemetry,
         fallback=fallback_search,
         alerter=alerter,
+        ledger=SearchLedger(db),
     )
     planner = Planner(
         db=db,

@@ -119,7 +119,12 @@ async def _record_fixture(runtime, day: date, path: Path) -> int:
     start = datetime.combine(day, runtime.settings.checkin_window_start, tzinfo=tz)
     end = datetime.combine(day, runtime.settings.checkin_window_end, tzinfo=tz)
     try:
-        body = await calendar.raw_free_busy(connection=connection, start=start, end=end)
+        body = await calendar.raw_free_busy(
+            connection=connection,
+            start=start,
+            end=end,
+            calendars=tuple(row["busy_calendars"] or ()) or ("primary",),
+        )
     except CalendarError as exc:
         print(f"The free and busy query failed: {exc}")
         return 1

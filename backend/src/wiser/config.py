@@ -274,6 +274,10 @@ class Settings(BaseSettings):
     octen_timeout_seconds: float = 15.0  # 58, ADR 0024
     voice_run_budget_seconds: float = 60.0  # 59, ADR 0021 decision 12
     voice_max_attempts: int = 2  # 59: one retry per transcription
+    # Phase 5 Should and Could items, built 2026-11-25 (ADR 0006 Part 6).
+    search_circuit_failures: int = 3  # 60, search-fallback C1; 0 turns it off
+    search_circuit_minutes: int = 10  # 61
+    slot_prefer_least_busy: bool = True  # 62, slot-picker C1
 
     # Phase 5 vendors, every one optional at startup (P5-AC-5).
     # ElevenLabs speech to text (ADR 0021).

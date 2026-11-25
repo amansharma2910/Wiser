@@ -17,9 +17,10 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from wiser.alerts.base import AlertType
-from wiser.calendar.base import CalendarConnection, CalendarError
+from wiser.calendar.base import PRIMARY, CalendarConnection, CalendarError
 from wiser.db import Database
 from wiser.logging import get_logger
 from wiser.models import DomainOp, DomainWrite, EventKind, EventRecord, RunOutcome
@@ -49,6 +50,7 @@ class CalendarActions:
             "calendar_failed",
             "calendar_disconnect",
             "calendar_repick",
+            "calendar_busy_set",
         }
     )
 
@@ -108,6 +110,21 @@ class CalendarActions:
             self._telemetry.emit(
                 Event.CALENDAR_CONNECT_FAILED, {"status": str(event.payload.get("status")).lower()}
             )
+        elif action == "calendar_busy_set":
+            # Slot-picker C2. Applied only to the account connected now; a
+            # choice that raced a reconnect is dropped by the write itself.
+            ids = [str(i) for i in event.payload.get("calendar_ids") or []]
+            outcome.writes.append(
+                DomainWrite(
+                    op=DomainOp.CALENDAR_BUSY_SET,
+                    payload={"account_id": account_id, "calendar_ids": ids},
+                )
+            )
+            self._telemetry.emit(
+                Event.CALENDARS_CHOSEN,
+                {"count": len(ids), "primary_included": PRIMARY in ids},
+            )
+            _repick(outcome)
         elif action == "calendar_disconnect":
             await self._disconnect(outcome)
         elif action == "calendar_repick" and sessions is not None and sctx is not None:
@@ -141,6 +158,10 @@ class CalendarActions:
                     )
                 except Exception:
                     log.exception("could not raise the calendar revoke alert")
+
+
+class CalendarChoice(BaseModel):
+    calendar_ids: list[str]
 
 
 class CalendarRoutes:
@@ -179,6 +200,10 @@ class CalendarRoutes:
         return {
             "state": state,
             "pending": bool(row and row["pending_account_id"]),
+            # Slot-picker C2: how many calendars count as busy, 1 by default.
+            "busy_calendars": len(row["busy_calendars"] or [PRIMARY])
+            if row is not None and row["connected_account_id"]
+            else None,
             "connected_at": row["connected_at"].isoformat()
             if row is not None and row["connected_at"] and row["connected_account_id"]
             else None,
@@ -214,6 +239,71 @@ class CalendarRoutes:
                         clock.now(), action="calendar_failed", account_id=pending, status=state
                     )
             return await self.state()
+
+        async def connected() -> tuple[CalendarConnection, list[str] | None]:
+            if self._adapter is None:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "calendar_not_configured")
+            async with self._db.acquire() as conn:
+                row = await calendar_connection(conn)
+            if row is None or not row["connected_account_id"]:
+                raise HTTPException(status.HTTP_409_CONFLICT, "calendar_not_connected")
+            connection = CalendarConnection(
+                account_id=row["connected_account_id"],
+                user_id=row["composio_user_id"] or self._user_id,
+            )
+            return connection, row["busy_calendars"]
+
+        async def listed(connection: CalendarConnection):
+            try:
+                return await self._adapter.calendars(connection=connection)
+            except CalendarError:
+                raise HTTPException(status.HTTP_502_BAD_GATEWAY, "composio_unavailable") from None
+
+        @router.get("/calendar/calendars")
+        async def calendars(who=Depends(linked)) -> dict[str, Any]:
+            """Slot-picker C2. The calendars to choose from, read live from
+            Composio; names are shown here and stored nowhere."""
+            connection, chosen = await connected()
+            selected = set(chosen or [PRIMARY])
+            infos = await listed(connection)
+            return {
+                "calendars": [
+                    {
+                        "id": info.id,
+                        "name": info.name,
+                        "primary": info.primary,
+                        "selected": info.id in selected or (info.primary and PRIMARY in selected),
+                    }
+                    for info in infos
+                ]
+            }
+
+        @router.post("/calendar/calendars", status_code=status.HTTP_202_ACCEPTED)
+        async def choose(body: CalendarChoice, who=Depends(linked)) -> dict[str, Any]:
+            """Slot-picker C2. Only calendars the connection lists now may be
+            chosen, at least one; the primary calendar is stored by its alias.
+            Applied by the worker, which then re-picks the next check-in."""
+            connection, _ = await connected()
+            infos = await listed(connection)
+            known = {info.id: info for info in infos}
+            wanted = list(dict.fromkeys(body.calendar_ids))
+            if not wanted:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "choose_one")
+            ids: list[str] = []
+            for calendar_id in wanted:
+                if calendar_id == PRIMARY:
+                    ids.append(PRIMARY)
+                elif calendar_id in known:
+                    ids.append(PRIMARY if known[calendar_id].primary else calendar_id)
+                else:
+                    raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_calendar")
+            await self._event(
+                clock.now(),
+                action="calendar_busy_set",
+                account_id=connection.account_id,
+                calendar_ids=list(dict.fromkeys(ids)),
+            )
+            return {"pending": True}
 
         @router.post("/calendar/disconnect", status_code=status.HTTP_202_ACCEPTED)
         async def disconnect(who=Depends(linked)) -> dict[str, Any]:

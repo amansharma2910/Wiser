@@ -160,9 +160,13 @@ class Event(StrEnum):
     SETTINGS_CHANGE_APPLIED = "settings_change_applied"
     CALENDAR_CONNECT_STARTED = "calendar_connect_started"
     CALENDAR_CONNECT_FAILED = "calendar_connect_failed"
+    # Slot-picker C2: counts only, never a calendar id or name.
+    CALENDARS_CHOSEN = "calendars_chosen"
 
-    # docs/metrics/search-fallback_tracking_plan.md, one event.
+    # docs/metrics/search-fallback_tracking_plan.md, one event, and the
+    # short circuit's opening (search-fallback C1).
     SEARCH_COMPLETED = "search_completed"
+    SEARCH_CIRCUIT_OPENED = "search_circuit_opened"
 
 
 # Constraint 4. Anything matching these names is stripped before emission,
@@ -209,6 +213,10 @@ FORBIDDEN_PROPERTIES = frozenset(
         "token",
         "code",
         "link_code",
+        # Slot-picker C2. A calendar id can be an email address.
+        "calendar_id",
+        "calendar_ids",
+        "calendar_name",
     }
 )
 

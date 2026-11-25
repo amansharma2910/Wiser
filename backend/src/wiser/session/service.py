@@ -215,10 +215,7 @@ class SessionEngine:
             return False
         raw = pending["payload"]
         payload = dict(raw) if isinstance(raw, dict) else json.loads(raw)
-        day = pending["due_at"].astimezone(self.tz).date()
-        pick = await self._slots.pick_on(course, day, purpose="next")
-        if pick.at <= now:
-            pick = await self._slots.next_checkin(course, now=now, purpose="next")
+        pick = await self._slots.repick(course, due_at=pending["due_at"], now=now)
         payload.update(planned_at=pick.at.isoformat(), slot_source=pick.source)
         ctx.outcome.writes.append(
             DomainWrite(

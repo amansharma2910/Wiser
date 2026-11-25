@@ -12,6 +12,9 @@ connected account id and the Composio user id, and nothing else.
   Composio documents ``data`` only as a string, so it is parsed whether it
   arrives as JSON text or an object, and only the ``start`` and ``end`` of
   busy ranges are read (decision 1).
+* ``calendars``: ``GOOGLECALENDAR_LIST_CALENDARS``, for the learner's choice
+  of calendars counted as busy (slot-picker C2). Ids, names and the primary
+  flag are read; nothing else.
 * ``revoke``: revoke, then delete (decision 4). Delete runs even when revoke
   fails, and the first failure is raised afterwards for the one alert.
 
@@ -29,14 +32,22 @@ from typing import Any
 import httpx
 
 from wiser.calendar.base import (
+    PRIMARY,
     BusyBlock,
     CalendarAuthError,
     CalendarConnection,
     CalendarError,
+    CalendarInfo,
     CalendarTimeoutError,
 )
+from wiser.logging import get_logger
+
+log = get_logger(__name__)
 
 FREE_BUSY_TOOL = "GOOGLECALENDAR_FREE_BUSY_QUERY"
+LIST_CALENDARS_TOOL = "GOOGLECALENDAR_LIST_CALENDARS"
+# A learner with more calendars than this many pages is not a case Wiser has.
+MAX_CALENDAR_PAGES = 5
 TERMINAL_STATUSES = frozenset({"FAILED", "EXPIRED", "INACTIVE", "REVOKED"})
 
 
@@ -50,6 +61,77 @@ def _instant(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _parsed(data: Any) -> Any:
+    if isinstance(data, str):
+        try:
+            return json.loads(data)
+        except ValueError:
+            raise CalendarError("the calendar data was not JSON") from None
+    return data
+
+
+def calendar_errors(data: Any) -> tuple[int, int]:
+    """(calendars answered, calendars that reported errors) in a free and
+    busy response, read from Google's ``calendars`` object keyed by id. A
+    calendar Google could not read is otherwise silently free."""
+    data = _parsed(data)
+    answered = failed = 0
+
+    def walk(node: Any) -> None:
+        nonlocal answered, failed
+        if isinstance(node, dict):
+            calendars = node.get("calendars")
+            if isinstance(calendars, dict):
+                for entry in calendars.values():
+                    if isinstance(entry, dict):
+                        answered += 1
+                        if entry.get("errors"):
+                            failed += 1
+                return
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return answered, failed
+
+
+def calendar_list(data: Any) -> tuple[list[CalendarInfo], str | None]:
+    """The calendars in one page of a list response, and the next page's
+    token. Searched rather than addressed, like the busy ranges."""
+    data = _parsed(data)
+    found: list[CalendarInfo] = []
+    token: str | None = None
+
+    def walk(node: Any) -> None:
+        nonlocal token
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("nextPageToken", "next_page_token") and isinstance(value, str):
+                    token = value or None
+                elif key in ("items", "calendars") and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict) and isinstance(item.get("id"), str):
+                            name = item.get("summaryOverride") or item.get("summary")
+                            found.append(
+                                CalendarInfo(
+                                    id=item["id"],
+                                    name=str(name) if name else "Untitled calendar",
+                                    primary=bool(item.get("primary")),
+                                )
+                            )
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return found, token
+
+
 def busy_ranges(data: Any) -> list[BusyBlock]:
     """Every ``busy`` list found in the tool's data, as busy blocks.
 
@@ -57,11 +139,7 @@ def busy_ranges(data: Any) -> list[BusyBlock]:
     documents its shape only as a string. Anything that is not a start and an
     end is ignored: no title, attendee or description is ever read.
     """
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except ValueError:
-            raise CalendarError("the free and busy data was not JSON") from None
+    data = _parsed(data)
     blocks: list[BusyBlock] = []
     found = False
 
@@ -149,50 +227,103 @@ class ComposioCalendarAdapter:
         value = body.get("status") if isinstance(body, dict) else None
         return str(value).upper() if value else "UNKNOWN"
 
-    async def busy(
-        self, *, connection: CalendarConnection, start: datetime, end: datetime
-    ) -> list[BusyBlock]:
-        body = await self._request(
-            "POST",
-            f"/tools/execute/{FREE_BUSY_TOOL}",
-            {
-                "connected_account_id": connection.account_id,
-                "user_id": connection.user_id,
-                "arguments": {
-                    "items": [{"id": "primary"}],
-                    "timeMin": start.astimezone(UTC).isoformat(),
-                    "timeMax": end.astimezone(UTC).isoformat(),
-                    "timeZone": "UTC",
-                },
+    def _free_busy_body(
+        self,
+        connection: CalendarConnection,
+        start: datetime,
+        end: datetime,
+        calendars: tuple[str, ...],
+    ) -> dict[str, Any]:
+        return {
+            "connected_account_id": connection.account_id,
+            "user_id": connection.user_id,
+            "arguments": {
+                "items": [{"id": calendar_id} for calendar_id in calendars],
+                "timeMin": start.astimezone(UTC).isoformat(),
+                "timeMax": end.astimezone(UTC).isoformat(),
+                "timeZone": "UTC",
             },
-        )
-        if not isinstance(body, dict) or not body.get("successful", False):
+        }
+
+    async def _tool(self, tool: str, connection: CalendarConnection, body: dict) -> Any:
+        """Execute one tool; a failed call on an account in a terminal status
+        is an auth failure, anything else an ordinary error."""
+        result = await self._request("POST", f"/tools/execute/{tool}", body)
+        if not isinstance(result, dict) or not result.get("successful", False):
             state = await self.status(connection.account_id)
             if state in TERMINAL_STATUSES:
                 raise CalendarAuthError(f"the calendar connection is {state.lower()}")
-            raise CalendarError("the free and busy query failed")
-        return busy_ranges(body.get("data"))
+            raise CalendarError("the calendar tool call failed")
+        return result.get("data")
+
+    async def busy(
+        self,
+        *,
+        connection: CalendarConnection,
+        start: datetime,
+        end: datetime,
+        calendars: tuple[str, ...] = (PRIMARY,),
+    ) -> list[BusyBlock]:
+        data = await self._tool(
+            FREE_BUSY_TOOL, connection, self._free_busy_body(connection, start, end, calendars)
+        )
+        answered, failed = calendar_errors(data)
+        if failed and failed >= answered:
+            raise CalendarError("no chosen calendar could be read")
+        if failed:
+            # Counts only: a calendar id can be an email address.
+            log.warning(
+                "some chosen calendars could not be read",
+                extra={"failed": failed, "answered": answered},
+            )
+        return busy_ranges(data)
+
+    async def calendars(self, *, connection: CalendarConnection) -> list[CalendarInfo]:
+        """Slot-picker C2. Every calendar the connection can read free and
+        busy time from, primary first."""
+        found: list[CalendarInfo] = []
+        token: str | None = None
+        for _ in range(MAX_CALENDAR_PAGES):
+            arguments: dict[str, Any] = {"min_access_role": "freeBusyReader", "max_results": 250}
+            if token:
+                arguments["page_token"] = token
+            data = await self._tool(
+                LIST_CALENDARS_TOOL,
+                connection,
+                {
+                    "connected_account_id": connection.account_id,
+                    "user_id": connection.user_id,
+                    "arguments": arguments,
+                },
+            )
+            page, token = calendar_list(data)
+            found += page
+            if not token:
+                break
+        unique = {info.id: info for info in found}
+        return sorted(unique.values(), key=lambda info: (not info.primary, info.name.lower()))
 
     async def raw_free_busy(
-        self, *, connection: CalendarConnection, start: datetime, end: datetime
+        self,
+        *,
+        connection: CalendarConnection,
+        start: datetime,
+        end: datetime,
+        calendars: tuple[str, ...] = (PRIMARY,),
     ) -> dict[str, Any]:
         """DA-AC-19's recorder. The tool's raw response with every identifier
-        replaced, for a contract fixture. Never used on the picking path."""
+        replaced, for a contract fixture. Never used on the picking path.
+        Calendar ids are replaced too, because Google keys the response by
+        them and an id can be an email address."""
         body = await self._request(
             "POST",
             f"/tools/execute/{FREE_BUSY_TOOL}",
-            {
-                "connected_account_id": connection.account_id,
-                "user_id": connection.user_id,
-                "arguments": {
-                    "items": [{"id": "primary"}],
-                    "timeMin": start.astimezone(UTC).isoformat(),
-                    "timeMax": end.astimezone(UTC).isoformat(),
-                    "timeZone": "UTC",
-                },
-            },
+            self._free_busy_body(connection, start, end, calendars),
         )
         text = json.dumps(body)
+        named = [c for c in calendars if c != PRIMARY]
+        for index, calendar_id in enumerate(named, start=1):
+            text = text.replace(calendar_id, f"calendar-{index}")
         for secret in (connection.account_id, connection.user_id):
             if secret:
                 text = text.replace(secret, "redacted")

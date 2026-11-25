@@ -29,6 +29,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import replace
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -100,6 +101,7 @@ class Researcher:
         telemetry: Telemetry,
         fallback: SearchAdapter | None = None,
         alerter: Any | None = None,
+        ledger: Any | None = None,
     ) -> None:
         self._adapter = adapter
         self._gateway = gateway
@@ -111,6 +113,13 @@ class Researcher:
         self._fallback = fallback
         self._fallback_disabled = False
         self._alerter = alerter
+        # Search-fallback S2: every provider call, counted for the health view.
+        self._ledger = ledger
+        # Search-fallback C1. Consecutive Exa errors, and while the circuit
+        # is open, the instant until which Exa is skipped for Octen. Held in
+        # memory: one process (ADR 0002), and a restart simply tries Exa.
+        self._primary_failures = 0
+        self._primary_skipped_until: datetime | None = None
 
     @property
     def has_fallback(self) -> bool:
@@ -460,10 +469,24 @@ class Researcher:
         is Octen's to spend). Every provider call counts and is visible. If
         both fail, Exa's error propagates, so the reformulation and the timer
         retry run exactly as before."""
+        if self._circuit_open():
+            # C1. Exa failed repeatedly and recently: the query goes straight
+            # to Octen. Octen's error propagates, so the timer retries run;
+            # an empty answer lets the reformulation run, as for Exa.
+            assert self._fallback is not None  # noqa: S101  _circuit_open checked it
+            hits, error = await self._provider_call(
+                self._fallback, "octen", fallback=True, course_id=course_id,
+                topic_index=topic_index, query=query, attempt=attempt,
+                reformulated=reformulated, usage=usage, short_circuit=True,
+            )  # fmt: skip
+            if error is not None:
+                raise error
+            return hits
         hits, error = await self._provider_call(
             self._adapter, "exa", fallback=False, course_id=course_id, topic_index=topic_index,
             query=query, attempt=attempt, reformulated=reformulated, usage=usage,
         )  # fmt: skip
+        self._primary_result(error)
         if (error is not None or not hits) and self.has_fallback:
             if usage.searches < self._settings.research_searches_per_course:
                 assert self._fallback is not None  # noqa: S101  has_fallback checked it
@@ -480,6 +503,37 @@ class Researcher:
             raise error
         return hits
 
+    def _circuit_open(self) -> bool:
+        """C1. Exa is skipped only while a fallback can take the query."""
+        until = self._primary_skipped_until
+        return until is not None and self.has_fallback and self._clock.now() < until
+
+    def _primary_result(self, error: SearchError | None) -> None:
+        """C1. Any answer from Exa, hits or none, closes the circuit; an
+        error counts, and the threshold opens it for the configured period.
+        After the period one query tries Exa again, and if that fails the
+        count is still over the threshold, so the circuit reopens at once."""
+        if error is None:
+            if self._primary_skipped_until is not None:
+                log.info("search short circuit closed", extra={"provider": "exa"})
+            self._primary_failures = 0
+            self._primary_skipped_until = None
+            return
+        self._primary_failures += 1
+        threshold = self._settings.search_circuit_failures
+        if threshold <= 0 or self._primary_failures < threshold or not self.has_fallback:
+            return
+        minutes = self._settings.search_circuit_minutes
+        self._primary_skipped_until = self._clock.now() + timedelta(minutes=minutes)
+        log.warning(
+            "search short circuit opened",
+            extra={"provider": "exa", "failures": self._primary_failures, "minutes": minutes},
+        )
+        self._telemetry.emit(
+            Event.SEARCH_CIRCUIT_OPENED,
+            {"provider": "exa", "failures": self._primary_failures, "minutes": minutes},
+        )
+
     async def _provider_call(
         self,
         adapter: SearchAdapter,
@@ -492,6 +546,7 @@ class Researcher:
         attempt: int,
         reformulated: bool,
         usage: ResearchUsage,
+        short_circuit: bool = False,
     ) -> tuple[list[SearchHit], SearchError | None]:
         self._telemetry.emit(
             Event.SEARCH_ISSUED,
@@ -502,6 +557,7 @@ class Researcher:
                 "reformulated": reformulated,
                 "provider": provider,
                 "fallback": fallback,
+                "short_circuit": short_circuit,
             },
         )
         usage.searches += 1
@@ -531,6 +587,7 @@ class Researcher:
                 "outcome": outcome,
                 "hits": len(hits),
                 "latency_ms": latency_ms,
+                "short_circuit": short_circuit,
             },
         )
         # Decision 3: the path is visible without PostHog. Never the query.
@@ -542,8 +599,18 @@ class Researcher:
                 "outcome": outcome,
                 "hits": len(hits),
                 "latency_ms": latency_ms,
+                "short_circuit": short_circuit,
             },
         )
+        if self._ledger is not None:
+            await self._ledger.record(
+                provider=provider,
+                fallback=fallback,
+                outcome=outcome,
+                hits=len(hits),
+                latency_ms=latency_ms,
+                now=self._clock.now(),
+            )
         if isinstance(error, SearchAuthError):
             await self._auth_failure(provider, error)
         return hits, error

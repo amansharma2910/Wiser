@@ -259,6 +259,7 @@ class DomainOp(StrEnum):
     CALENDAR_CONNECTED = "calendar_connected"
     CALENDAR_PENDING_CLEARED = "calendar_pending_cleared"
     CALENDAR_REMOVED = "calendar_removed"
+    CALENDAR_BUSY_SET = "calendar_busy_set"
 
 
 @dataclass(frozen=True)

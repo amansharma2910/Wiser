@@ -69,3 +69,52 @@ def upsert(content: str, *, kind: str, key: str, body: str, section: str = SECTI
 
 def count_blocks(content: str, *, kind: str, key: str) -> int:
     return content.count(_open(kind, key))
+
+
+UPDATE_LOG_HEADING = "## Update log"
+_BLOCK = re.compile(r"<!-- wiser:([a-z]+):([\w-]+) -->\n(.*?)\n<!-- /wiser:\1:\2 -->", re.S)
+_UPDATE = re.compile(r"^- \*\*(.+?)\*\*: (.*)$")
+
+
+def log_entries(content: str) -> list[dict[str, str]]:
+    """Dashboard C1. The file's append-only part, in file order: the
+    planner's update log lines and every marked entry (sessions, re-plans,
+    verifier notes, what was reported to the learner), each with the section
+    it sits under. Read-only; nothing here is written back."""
+    out: list[tuple[int, dict[str, str]]] = []
+    headings = [(m.start(), m.group(0)) for m in re.finditer(r"(?m)^## .+$", content)]
+
+    def section_at(index: int) -> str:
+        current = ""
+        for start, heading in headings:
+            if start > index:
+                break
+            current = heading[3:].strip()
+        return current
+
+    for match in _BLOCK.finditer(content):
+        kind, key, body = match.groups()
+        out.append(
+            (
+                match.start(),
+                {"kind": kind, "key": key, "section": section_at(match.start()),
+                 "body": body.strip()},
+            )
+        )  # fmt: skip
+    if UPDATE_LOG_HEADING in content:
+        start = content.index(UPDATE_LOG_HEADING)
+        following = content.find("\n## ", start + len(UPDATE_LOG_HEADING))
+        region = content[start : following if following >= 0 else len(content)]
+        position = start
+        for line in region.splitlines(keepends=True):
+            found = _UPDATE.match(line.strip())
+            at, position = position, position + len(line)
+            if found:
+                out.append(
+                    (
+                        at,
+                        {"kind": "update", "key": found.group(1), "section": "Update log",
+                         "body": found.group(2).strip()},
+                    )
+                )  # fmt: skip
+    return [entry for _, entry in sorted(out, key=lambda pair: pair[0])]

@@ -18,6 +18,7 @@ unaffected (P5-AC-5).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import Counter, defaultdict
 from datetime import timedelta
@@ -27,11 +28,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
 
 from wiser.api.auth import AuthError, Identity, SupabaseVerifier, TokenVerifier
+from wiser.api.health import read_health, strip
 from wiser.clock import Clock
 from wiser.config import Settings
 from wiser.db import Database
 from wiser.logging import get_logger
-from wiser.models import EventKind, LearningStatus
+from wiser.models import CourseStatus, EventKind, LearningStatus
 from wiser.replan.rules import current_weak_topics
 from wiser.repository import (
     course_by_id,
@@ -42,11 +44,19 @@ from wiser.repository import (
     learning_sessions,
     live_course,
     load_settings_row,
+    next_session_timer,
     review_states,
     telegram_link,
 )
 from wiser.schedule_names import SETTINGS_OWNER
-from wiser.schedule_rules import SettingsInvalid, merged, schedule_of, validate_schedule
+from wiser.schedule_rules import (
+    SettingsInvalid,
+    merged,
+    next_local_date,
+    schedule_of,
+    validate_schedule,
+)
+from wiser.session.entries import log_entries
 from wiser.session.state import TopicSpan, session_topic, topic_last_session
 from wiser.settings_record import code_matches
 from wiser.telemetry.base import Event, Telemetry
@@ -81,6 +91,9 @@ def dashboard_router(
     telemetry: Telemetry,
     verifier: TokenVerifier | None,
     calendar: Any | None = None,
+    watchdog: Any | None = None,
+    files: Any | None = None,
+    slots: Any | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix=PREFIX)
     seen_subjects: set[str] = set()
@@ -270,6 +283,65 @@ def dashboard_router(
             {"fields": fields, "outcome": "accepted", "refusal": None},
         )
         return {"pending": True, "version": row["version"] if row else None}
+
+    @router.post("/settings/preview")
+    async def preview_settings(
+        body: SettingsChange, who: Identity = Depends(linked)
+    ) -> dict[str, Any]:
+        """Dashboard S3. The next check-in the proposed values would give,
+        before saving. The same re-pick the worker runs on a change, over a
+        read-only overlay of the values, so nothing is written and the
+        worker's settings are never touched. A timezone change follows ADR
+        0022 decision 3: a check-in still due today keeps its time."""
+        current = schedule_of(settings)
+        try:
+            proposed = merged(current, body.values)
+            validate_schedule(proposed, quiet_hours_enabled=settings.quiet_hours_enabled)
+        except SettingsInvalid as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                {"refusal": exc.refusal, "message": str(exc)},
+            ) from None
+        async with db.acquire() as conn:
+            course = await live_course(conn)
+            pending = (
+                await next_session_timer(conn, course.id)
+                if course is not None and course.status is CourseStatus.ACTIVE
+                else None
+            )
+        if slots is None or pending is None:
+            return {"next_checkin": None, "current": None, "changed": False}
+        now = clock.now()
+        due = pending["due_at"]
+        slot_fields = ("checkin_window_start", "checkin_window_end", "checkin_fixed_slot")
+        values = {
+            name: getattr(proposed, name)
+            for name in slot_fields
+            if getattr(proposed, name) != getattr(current, name)
+        }
+        timezone_from = None
+        if proposed.timezone != current.timezone:
+            boundary = next_local_date(now, settings.tz)
+            timezone_from = boundary.isoformat()
+            if due.astimezone(settings.tz).date() >= boundary:
+                values["timezone"] = proposed.timezone
+        unchanged = {
+            "next_checkin": _iso(due),
+            "current": _iso(due),
+            "changed": False,
+            "timezone_from": timezone_from,
+        }
+        if not values:
+            return unchanged
+        overlay = {name: getattr(proposed, name) for name in slot_fields} | values
+        pick = await slots.with_values(overlay).repick(course, due_at=due, now=now)
+        return {
+            "next_checkin": _iso(pick.at),
+            "current": _iso(due),
+            "source": pick.source,
+            "changed": pick.at != due,
+            "timezone_from": timezone_from,
+        }
 
     # ------------------------------------------------------------ views
 
@@ -510,18 +582,47 @@ def dashboard_router(
             ]
         }
 
+    @router.get("/health")
+    async def health_strip(who: Identity = Depends(linked)) -> dict[str, Any]:
+        """Dashboard S1. The overview's strip, from the reader /health uses."""
+        now = clock.now()
+        reading = await read_health(db, now=now)
+        scheduler = await watchdog.status(now) if watchdog is not None else None
+        return strip(reading, scheduler=scheduler, transport=str(settings.transport_mode), now=now)
+
+    @router.get("/course-log")
+    async def course_log(
+        course_id: int | None = Query(default=None), who: Identity = Depends(linked)
+    ) -> dict[str, Any]:
+        """Dashboard C1. The course file's append-only part, read-only. The
+        file is read off the event loop and only from inside the course files
+        directory."""
+        opened("course_log")
+        course = await course_for(course_id)
+        if files is None or not course.markdown_path:
+            return {"available": False, "entries": []}
+        content = await asyncio.to_thread(files.read_contained, course.markdown_path)
+        if content is None:
+            return {"available": False, "entries": []}
+        return {"available": True, "entries": log_entries(content)}
+
     if calendar is not None:
         calendar.register(router, linked=linked, clock=clock)
 
     return router
 
 
-def build_dashboard_router(settings: Settings, *, db: Database, clock: Clock, telemetry):
+def build_dashboard_router(
+    settings: Settings, *, db: Database, clock: Clock, telemetry, watchdog: Any | None = None
+):
     """ADR 0022 and P5-AC-5. Without Supabase settings the routes exist but
     answer 503, so a deployment without a dashboard stays a working agent.
     Without a Composio key the calendar reads as unavailable (ADR 0023)."""
     from wiser.calendar.actions import CalendarRoutes
     from wiser.factories import build_calendar_adapter
+    from wiser.planner.files import CourseFiles
+    from wiser.session.slots import SlotPicker
+    from wiser.telemetry.base import NullTelemetry
 
     verifier = None
     if settings.supabase_url and settings.dashboard_email:
@@ -532,11 +633,13 @@ def build_dashboard_router(settings: Settings, *, db: Database, clock: Clock, te
         )
     else:
         log.warning("no Supabase settings configured; the dashboard API answers 503")
+    adapter = build_calendar_adapter(settings)
     calendar = CalendarRoutes(
-        adapter=build_calendar_adapter(settings),
-        db=db,
-        telemetry=telemetry,
-        user_id=settings.composio_user_id,
+        adapter=adapter, db=db, telemetry=telemetry, user_id=settings.composio_user_id
+    )
+    # Dashboard S3's previews pick with the real calendar and emit nothing.
+    slots = SlotPicker(
+        db=db, settings=settings, clock=clock, telemetry=NullTelemetry(), calendar=adapter
     )
     return dashboard_router(
         db=db,
@@ -545,4 +648,7 @@ def build_dashboard_router(settings: Settings, *, db: Database, clock: Clock, te
         telemetry=telemetry,
         verifier=verifier,
         calendar=calendar,
+        watchdog=watchdog,
+        files=CourseFiles(settings.course_files_dir),
+        slots=slots,
     )

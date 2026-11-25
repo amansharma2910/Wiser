@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from wiser.calendar.base import (
+    PRIMARY,
     BusyBlock,
     CalendarAdapter,
     CalendarAuthError,
@@ -28,7 +30,7 @@ from wiser.db import Database
 from wiser.logging import get_logger
 from wiser.models import CourseRecord
 from wiser.repository import calendar_connection, checkin_dates
-from wiser.telemetry.base import Event, Telemetry
+from wiser.telemetry.base import Event, NullTelemetry, Telemetry
 
 log = get_logger(__name__)
 
@@ -104,6 +106,81 @@ def fixed_slot(day: date, slot: time, tz: ZoneInfo) -> datetime:
     return _at(day, slot, tz)
 
 
+def coming_week_capacity(start: date, first: date, delivered: list[date], active_days: int) -> int:
+    """How many check-ins the weekly quota lets the seven days from ``first``
+    hold, if the next one is on ``start`` and every later one is as early as
+    the quota allows. Slot-picker C1 compares this for each candidate day."""
+    history = list(delivered)
+    horizon = first + timedelta(days=6)
+    day, held = start, 0
+    while day <= horizon:
+        held += 1
+        history.append(day)
+        day = next_study_day(day, history, active_days)
+    return held
+
+
+def busy_minutes(
+    day: date, busy: list[BusyBlock], *, window_start: time, window_end: time, tz: ZoneInfo
+) -> int:
+    """Busy time inside the day's window, overlaps counted once."""
+    start, end = _at(day, window_start, tz), _at(day, window_end, tz)
+    total, cursor = timedelta(), start
+    for block in sorted(busy, key=lambda b: b.start):
+        lo, hi = max(block.start, cursor), min(block.end, end)
+        if hi > lo:
+            total += hi - lo
+            cursor = hi
+    return int(total.total_seconds() // 60)
+
+
+def least_busy_day(
+    candidates: list[date],
+    busy: list[BusyBlock],
+    *,
+    window_start: time,
+    window_end: time,
+    minutes: int,
+    tz: ZoneInfo,
+) -> date | None:
+    """Slot-picker C1. The candidate with the least busy time in its window
+    that still has a free fit; the earliest on a tie. None if no candidate
+    has a fit."""
+    best: tuple[int, date] | None = None
+    for day in candidates:
+        fit = free_fit(
+            day, busy, window_start=window_start, window_end=window_end, minutes=minutes, tz=tz
+        )
+        if fit is None:
+            continue
+        load = busy_minutes(day, busy, window_start=window_start, window_end=window_end, tz=tz)
+        if best is None or load < best[0]:
+            best = (load, day)
+    return best[1] if best else None
+
+
+class ScheduleView:
+    """Dashboard S3. The live settings with proposed schedule values laid
+    over them, read-only, so a preview never writes the shared Settings
+    object the worker reads."""
+
+    def __init__(self, base: Any, values: dict[str, Any]) -> None:
+        self._base = base
+        self._values = dict(values)
+
+    @property
+    def tz(self) -> ZoneInfo:
+        if "timezone" in self._values:
+            return ZoneInfo(self._values["timezone"])
+        return self._base.tz
+
+    def __getattr__(self, name: str) -> Any:
+        values = self.__dict__.get("_values", {})
+        if name in values:
+            return values[name]
+        return getattr(self.__dict__["_base"], name)
+
+
 # ------------------------------------------------------------------ service
 
 
@@ -148,7 +225,59 @@ class SlotPicker:
             ]
         today = now.astimezone(self.tz).date()
         day = next_study_day(today, delivered, course.active_days)
+        day = await self._least_busy(course, day, delivered)
         return await self.pick_on(course, day, purpose=purpose)
+
+    async def _least_busy(self, course: CourseRecord, first: date, delivered: list[date]) -> date:
+        """Slot-picker C1. With fewer than seven active days, a later day may
+        take the check-in when it is less busy, but only a day that keeps as
+        many check-ins in the coming seven days as starting on time would, so
+        the course's pace is never given up. One calendar call covers every
+        candidate; any failure keeps ``first``."""
+        if not self._settings.slot_prefer_least_busy or course.active_days >= 7:
+            return first
+        target = coming_week_capacity(first, first, delivered, course.active_days)
+        candidates = [first]
+        for offset in range(1, 7 - max(course.active_days, 1) + 1):
+            day = first + timedelta(days=offset)
+            if coming_week_capacity(day, first, delivered, course.active_days) == target:
+                candidates.append(day)
+        if len(candidates) == 1:
+            return first
+        busy, source, _, _ = await self._busy_between(course, candidates[0], candidates[-1])
+        if source != "calendar":
+            return first
+        chosen = least_busy_day(
+            candidates,
+            busy,
+            window_start=self._settings.checkin_window_start,
+            window_end=self._settings.checkin_window_end,
+            minutes=course.minutes_per_day,
+            tz=self.tz,
+        )
+        return chosen or first
+
+    def with_values(self, values: dict[str, Any]) -> SlotPicker:
+        """Dashboard S3. A picker over proposed values, for a preview. It
+        emits no telemetry, so a preview never counts as a pick."""
+        return SlotPicker(
+            db=self._db,
+            settings=ScheduleView(self._settings, values),  # type: ignore[arg-type]
+            clock=self._clock,
+            telemetry=NullTelemetry(),
+            calendar=self._calendar,
+        )
+
+    async def repick(self, course: CourseRecord, *, due_at: datetime, now: datetime) -> Pick:
+        """ADR 0022 decision 4. The slot for a pending check-in under the
+        settings in force: the same local day where that is still ahead,
+        otherwise the next study day. The worker's re-pick and the
+        dashboard's preview both use this, so they cannot disagree."""
+        day = due_at.astimezone(self.tz).date()
+        pick = await self.pick_on(course, day, purpose="next")
+        if pick.at <= now:
+            pick = await self.next_checkin(course, now=now, purpose="next")
+        return pick
 
     async def later_today(self, course: CourseRecord, *, now: datetime) -> Pick | None:
         """M6's snooze. A free fit later today, or None so the caller falls
@@ -242,11 +371,18 @@ class SlotPicker:
     async def _busy_on(
         self, course: CourseRecord, day: date
     ) -> tuple[list[BusyBlock], str, str, bool]:
-        """Busy blocks for the window on ``day``, or why there are none.
+        return await self._busy_between(course, day, day)
+
+    async def _busy_between(
+        self, course: CourseRecord, first: date, last: date
+    ) -> tuple[list[BusyBlock], str, str, bool]:
+        """Busy blocks for the window from ``first`` to ``last``, or why
+        there are none.
 
         Returns (blocks, "calendar" or "fixed", fallback reason, whether the
         learner should be asked to reconnect). Every failure path ends in the
-        fixed slot; none of them raises (SP-AC-3, SP-AC-4, SP-AC-5).
+        fixed slot; none of them raises (SP-AC-3, SP-AC-4, SP-AC-5). The
+        calendars counted are the learner's choice (C2), primary by default.
         """
         if self._calendar is None:
             return [], "fixed", "not_connected", False
@@ -264,11 +400,14 @@ class SlotPicker:
             account_id=row["connected_account_id"],
             user_id=row["composio_user_id"] or self._settings.composio_user_id,
         )
-        start = _at(day, self._settings.checkin_window_start, self.tz)
-        end = _at(day, self._settings.checkin_window_end, self.tz)
+        calendars = tuple(row["busy_calendars"] or ()) or (PRIMARY,)
+        start = _at(first, self._settings.checkin_window_start, self.tz)
+        end = _at(last, self._settings.checkin_window_end, self.tz)
         began = self._clock.now()
         try:
-            blocks = await self._calendar.busy(connection=connection, start=start, end=end)
+            blocks = await self._calendar.busy(
+                connection=connection, start=start, end=end, calendars=calendars
+            )
         except CalendarAuthError as exc:
             self._failed(type(exc).__name__, self._elapsed_ms(began))
             return [], "fixed", "connection_invalid", reconnect

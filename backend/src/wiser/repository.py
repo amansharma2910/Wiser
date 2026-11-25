@@ -827,6 +827,48 @@ async def health_counts(conn: asyncpg.Connection, *, now: datetime) -> dict[str,
     return dict(row)  # type: ignore[arg-type]
 
 
+async def record_search_call(
+    conn: asyncpg.Connection,
+    *,
+    provider: str,
+    fallback: bool,
+    outcome: str,
+    hits: int,
+    latency_ms: int,
+    now: datetime,
+) -> None:
+    """Search-fallback S2. One provider call, never its query."""
+    await conn.execute(
+        """
+        insert into search_calls (provider, fallback, outcome, hits, latency_ms, created_at)
+        values ($1, $2, $3, $4, $5, $6)
+        """,
+        provider,
+        fallback,
+        outcome,
+        hits,
+        latency_ms,
+        now,
+    )
+
+
+async def search_counts(conn: asyncpg.Connection, *, since: datetime) -> dict[str, int]:
+    """Search-fallback S2. Calls since an instant: served by each provider
+    (an answer, with hits or none) and failed (an error from either)."""
+    row = await conn.fetchrow(
+        """
+        select
+            count(*) filter (where provider = 'exa' and outcome in ('ok', 'empty')) as exa,
+            count(*) filter (where provider = 'octen' and outcome in ('ok', 'empty')) as octen,
+            count(*) filter (where outcome in ('transient', 'auth')) as failed,
+            count(*) filter (where outcome = 'empty') as empty
+        from search_calls where created_at >= $1
+        """,
+        since,
+    )
+    return {key: int(row[key] or 0) for key in ("exa", "octen", "failed", "empty")}
+
+
 async def fail_orphaned_runs(
     conn: asyncpg.Connection, run_ids: list[uuid.UUID], *, now: datetime
 ) -> list[uuid.UUID]:
@@ -1819,7 +1861,8 @@ async def _write_calendar_connected(conn: asyncpg.Connection, p: dict[str, Any],
             composio_user_id = excluded.composio_user_id,
             connected_at = excluded.connected_at,
             pending_account_id = null,
-            reconnect_requested_at = null
+            reconnect_requested_at = null,
+            busy_calendars = null
         where calendar_connections.connected_account_id
             is distinct from excluded.connected_account_id
         """,
@@ -1847,6 +1890,20 @@ async def _write_calendar_pending_cleared(
 async def _write_calendar_removed(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
     """ADR 0023 decision 4: the local row goes whatever the remote calls do."""
     await conn.execute("delete from calendar_connections where id = 1")
+
+
+async def _write_calendar_busy_set(conn: asyncpg.Connection, p: dict[str, Any], *, now) -> None:
+    """Slot-picker C2. The calendars counted as busy, for the account that is
+    connected now; a choice made for an account since replaced is dropped.
+    An empty or primary-only choice is stored as null, the default."""
+    ids = [str(i) for i in p.get("calendar_ids") or []]
+    value = None if not ids or ids == ["primary"] else ids
+    await conn.execute(
+        "update calendar_connections set busy_calendars = $1 "
+        "where id = 1 and connected_account_id = $2",
+        value,
+        p["account_id"],
+    )
 
 
 async def next_session_timer(conn: asyncpg.Connection, course_id: int) -> asyncpg.Record | None:
@@ -2714,6 +2771,7 @@ _DOMAIN_WRITERS = {
     DomainOp.CALENDAR_CONNECTED: _write_calendar_connected,
     DomainOp.CALENDAR_PENDING_CLEARED: _write_calendar_pending_cleared,
     DomainOp.CALENDAR_REMOVED: _write_calendar_removed,
+    DomainOp.CALENDAR_BUSY_SET: _write_calendar_busy_set,
 }
 
 
@@ -2760,4 +2818,5 @@ ALL_TABLES = (
     "settings",
     "settings_changes",
     "telegram_link",
+    "search_calls",
 )

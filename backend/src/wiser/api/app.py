@@ -22,6 +22,7 @@ from fastapi import APIRouter, FastAPI, Header, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from wiser.alerts.service import Alerter
+from wiser.api.health import degraded, last_run_age, read_health, search_block
 from wiser.api.watchdog import Watchdog
 from wiser.channels.base import ChannelAdapter
 from wiser.clock import Clock
@@ -30,16 +31,7 @@ from wiser.db import Database
 from wiser.gateway.service import ModelGateway
 from wiser.ingest import Ingestor
 from wiser.logging import get_logger
-from wiser.models import IngestOutcome, SessionStatus, Transport
-from wiser.repository import (
-    get_state,
-    health_counts,
-    last_successful_run,
-    live_course,
-    open_planner_session,
-    scope_spend,
-)
-from wiser.state_keys import WEBHOOK_HEALTH
+from wiser.models import IngestOutcome, Transport
 
 log = get_logger(__name__)
 
@@ -113,19 +105,15 @@ def create_app(
     async def health() -> JSONResponse:
         now = clock.now()
         try:
-            async with db.acquire() as conn:
-                counts = await health_counts(conn, now=now)
-                last_run = await last_successful_run(conn)
-                webhook_state = await get_state(conn, WEBHOOK_HEALTH)
-                course = await live_course(conn)
-                session = await open_planner_session(conn)
-                course_spend = await scope_spend(conn, course.budget_scope) if course else None
+            reading = await read_health(db, now=now)
         except Exception as exc:
             log.exception("health check failed", extra={"error_class": type(exc).__name__})
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"status": "unavailable", "reason": "database_unavailable"},
             )
+        counts, last_run, webhook_state = reading.counts, reading.last_run, reading.webhook
+        course, session, course_spend = reading.course, reading.session, reading.course_spend
 
         scheduler = await watchdog.status(now)
         quiet_hours = settings.quiet_hours
@@ -142,11 +130,7 @@ def create_app(
             "dead_messages": counts["dead_messages"],
             "held_messages": counts["held_messages"],
             "last_run": last_run["finished_at"].isoformat() if last_run else None,
-            "last_run_age_s": (
-                round((now - last_run["finished_at"]).total_seconds(), 1)
-                if last_run and last_run["finished_at"]
-                else None
-            ),
+            "last_run_age_s": last_run_age(reading, now),
             "scheduler": {
                 "last_tick": scheduler.last_tick.isoformat() if scheduler.last_tick else None,
                 "age_s": round(scheduler.age_seconds, 1) if scheduler.age_seconds else None,
@@ -167,6 +151,8 @@ def create_app(
                 "checked_at": None,
             },
             "alerting": {"last_error": alerter.last_error if alerter else None},
+            # Search-fallback S2. Calls served by each provider and failed.
+            "search": search_block(reading),
         }
 
         # S1 of the model gateway plan, and MG-AC-6 and MG-AC-12 both read
@@ -191,16 +177,7 @@ def create_app(
             "paused_reason": session.paused_reason if session else None,
         }
 
-        degraded = (
-            scheduler.stalled
-            or counts["dead_events"] > 0
-            or counts["dead_messages"] > 0
-            or (webhook_state or {}).get("healthy") is False
-            # A course paused on its ceiling is waiting on a person, and it
-            # is invisible anywhere else an operator looks.
-            or (session is not None and session.status is SessionStatus.PAUSED)
-        )
-        if degraded:
+        if degraded(reading, scheduler):
             body["status"] = "degraded"
         return JSONResponse(content=body)
 

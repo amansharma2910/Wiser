@@ -11,7 +11,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from wiser.calendar.base import BusyBlock, CalendarAuthError, CalendarConnection, CalendarError
+from wiser.calendar.base import (
+    PRIMARY,
+    BusyBlock,
+    CalendarAuthError,
+    CalendarConnection,
+    CalendarError,
+    CalendarInfo,
+)
 
 
 class FakeCalendarAdapter:
@@ -19,6 +26,10 @@ class FakeCalendarAdapter:
 
     def __init__(self) -> None:
         self.blocks: list[BusyBlock] = []
+        # Slot-picker C2. Blocks on calendars other than the primary one, and
+        # the calendars the connection lists.
+        self.calendar_blocks: dict[str, list[BusyBlock]] = {}
+        self.listed: list[CalendarInfo] = [CalendarInfo(PRIMARY, "Primary", True)]
         self.fail_with: type[Exception] | None = None
         self.fail_forever: bool = False
         self.fail_next: int = 0
@@ -36,16 +47,32 @@ class FakeCalendarAdapter:
         self.blocks.clear()
 
     async def busy(
-        self, *, connection: CalendarConnection, start: datetime, end: datetime
+        self,
+        *,
+        connection: CalendarConnection,
+        start: datetime,
+        end: datetime,
+        calendars: tuple[str, ...] = (PRIMARY,),
     ) -> list[BusyBlock]:
-        self.calls.append({"op": "busy", "start": start, "end": end})
+        self.calls.append({"op": "busy", "start": start, "end": end, "calendars": calendars})
         if self.fail_forever or self.fail_next > 0:
             if not self.fail_forever:
                 self.fail_next -= 1
             raise (self.fail_with or CalendarError)("simulated calendar failure")
         if connection.account_id in self.revoked:
             raise CalendarAuthError("connection revoked")
-        return [block for block in self.blocks if block.end > start and block.start < end]
+        blocks = list(self.blocks) if PRIMARY in calendars else []
+        for calendar_id in calendars:
+            blocks += self.calendar_blocks.get(calendar_id, [])
+        return [block for block in blocks if block.end > start and block.start < end]
+
+    async def calendars(self, *, connection: CalendarConnection) -> list[CalendarInfo]:
+        self.calls.append({"op": "calendars"})
+        if self.fail_forever:
+            raise (self.fail_with or CalendarError)("simulated calendar failure")
+        if connection.account_id in self.revoked:
+            raise CalendarAuthError("connection revoked")
+        return list(self.listed)
 
     async def revoke(self, *, connection: CalendarConnection) -> None:
         self.calls.append({"op": "revoke", "account_id": connection.account_id})

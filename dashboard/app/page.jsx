@@ -13,6 +13,7 @@ const VIEWS = [
   ["read-list", "Read list"],
   ["timers", "Upcoming"],
   ["nudges", "Nudges"],
+  ["course-log", "Course log"],
   ["settings", "Settings"],
   ["courses", "Past courses"],
 ];
@@ -153,11 +154,45 @@ function LinkTelegram({ onLinked }) {
 
 // -------------------------------------------------------------------- views
 
-function Overview({ data }) {
+function ago(seconds) {
+  if (seconds == null) return "never";
+  if (seconds < 90) return "just now";
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes ago`;
+  if (seconds < 129600) return `${Math.round(seconds / 3600)} hours ago`;
+  return `${Math.round(seconds / 86400)} days ago`;
+}
+
+// Dashboard S1. The same reading as the operator's /health view.
+function HealthStrip() {
+  const [health, setHealth] = useState(null);
+  useEffect(() => {
+    api("/health").then(setHealth).catch(() => setHealth(null));
+  }, []);
+  if (!health) return null;
+  const inbound = health.inbound.healthy === false
+    ? "Messages are not reaching Wiser"
+    : health.inbound.transport === "webhook"
+      ? health.inbound.healthy ? "Webhook healthy" : "Webhook not checked yet"
+      : "Polling for messages";
+  return (
+    <div className="card strip" role="status">
+      <span className={`pill ${health.status === "ok" ? "good" : "bad"}`}>
+        {health.status === "ok" ? "Healthy" : "Needs attention"}
+      </span>
+      <span>Last run {ago(health.last_run_age_s)}</span>
+      <span>{inbound}</span>
+      {health.scheduler_stalled && <span className="pill bad">Scheduler stalled</span>}
+      {health.paused && <span className="pill warn">Paused: {health.paused_reason}</span>}
+    </div>
+  );
+}
+
+function Overview({ data, current }) {
   const { course, topics } = data;
   const label = { done: "good", in_progress: "warn", not_started: "" };
   return (
     <>
+      {current && <HealthStrip />}
       <div className="card">
         <h2>{course.concept}</h2>
         <p className="muted">
@@ -336,6 +371,26 @@ function Nudges({ data }) {
   );
 }
 
+// Dashboard C1. The course file's append-only part, read-only.
+function CourseLog({ data }) {
+  if (!data.available) return <p className="muted">The course file is not available.</p>;
+  if (data.entries.length === 0) return <p className="muted">Nothing logged yet.</p>;
+  const names = { update: "Update", session: "Session", replan: "Re-plan", reported: "Reported", readlist: "Read list change" };
+  return (
+    <div className="card">
+      {data.entries.map((entry, i) => (
+        <div key={i} className="log-entry">
+          <div className="muted">
+            {names[entry.kind] || entry.kind} {entry.key}
+            {entry.section ? `, under ${entry.section}` : ""}
+          </div>
+          <pre>{entry.body}</pre>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Courses({ data, onOpen }) {
   return (
     <div className="card table-wrap">
@@ -383,7 +438,9 @@ function Calendar({ state, onChange }) {
   }
 
   const text = {
-    connected: "Connected. Check-ins avoid busy times in your calendar.",
+    connected: `Connected. Check-ins avoid busy times in ${
+      (state?.busy_calendars || 1) > 1 ? `${state.busy_calendars} of your calendars` : "your calendar"
+    }.`,
     pending: "Waiting for the connection to finish.",
     not_connected: "Not connected. Check-ins use your fixed time.",
     needs_reconnecting: "Needs reconnecting. Check-ins use your fixed time until you do.",
@@ -393,6 +450,7 @@ function Calendar({ state, onChange }) {
     <div className="card">
       <h2>Google Calendar</h2>
       <p>{text[state?.state] || ""}</p>
+      {state?.state === "connected" && <BusyCalendars onChange={onChange} />}
       {state?.state === "connected" ? (
         <button onClick={disconnect} disabled={busy}>Disconnect calendar</button>
       ) : state?.state !== "unavailable" ? (
@@ -403,10 +461,79 @@ function Calendar({ state, onChange }) {
   );
 }
 
+// Slot-picker C2. Which calendars count as busy; the primary one by default.
+function BusyCalendars({ onChange }) {
+  const [calendars, setCalendars] = useState(null);
+  const [chosen, setChosen] = useState([]);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    api("/calendar/calendars")
+      .then(({ calendars: list }) => {
+        setCalendars(list);
+        setChosen(list.filter((c) => c.selected).map((c) => c.id));
+      })
+      .catch((e) => setMessage(e.message));
+  }, []);
+
+  async function save() {
+    setMessage("");
+    try {
+      await api("/calendar/calendars", { method: "POST", body: { calendar_ids: chosen } });
+      setMessage("Saved. Your next check-in is being re-picked.");
+      await sleep(2000);
+      onChange();
+    } catch (e) {
+      setMessage(e.status === 422 ? "Choose at least one calendar." : e.message);
+    }
+  }
+
+  if (!calendars) return message ? <p className="error">{message}</p> : null;
+  return (
+    <fieldset className="calendars">
+      <legend>Calendars that count as busy</legend>
+      {calendars.map((c) => (
+        <label key={c.id} className="check">
+          <input
+            type="checkbox"
+            checked={chosen.includes(c.id)}
+            onChange={(e) =>
+              setChosen(e.target.checked ? [...chosen, c.id] : chosen.filter((id) => id !== c.id))
+            }
+          />
+          {c.name}{c.primary ? " (primary)" : ""}
+        </label>
+      ))}
+      <p className="row">
+        <button onClick={save} disabled={chosen.length === 0}>Save calendars</button>
+        <span>{message}</span>
+      </p>
+    </fieldset>
+  );
+}
+
 function Settings({ data, onSaved }) {
   const [values, setValues] = useState(data.values);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [preview, setPreview] = useState(null);
+
+  // Dashboard S3. The next check-in these values would give, before saving.
+  useEffect(() => {
+    const changed = Object.fromEntries(
+      Object.entries(values).filter(([key, value]) => value !== data.values[key]),
+    );
+    if (Object.keys(changed).length === 0) {
+      setPreview(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      api("/settings/preview", { method: "POST", body: { values: changed } })
+        .then((result) => setPreview({ ...result, refusal: null }))
+        .catch((e) => setPreview({ refusal: e.detail?.message || e.message }));
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [values, data.values]);
 
   async function save(event) {
     event.preventDefault();
@@ -454,6 +581,20 @@ function Settings({ data, onSaved }) {
           </p>
         )}
         <p className="muted">A new timezone applies from your next day.</p>
+        {preview && (
+          <p className={preview.refusal ? "error" : "preview"} aria-live="polite">
+            {preview.refusal
+              ? preview.refusal
+              : !preview.next_checkin
+                ? "No check-in is scheduled, so nothing moves yet."
+                : preview.changed
+                  ? `With these values, your next check-in moves to ${when(preview.next_checkin)} (was ${when(preview.current)}).`
+                  : `Your next check-in stays at ${when(preview.next_checkin)}.`}
+            {preview.timezone_from && !preview.refusal
+              ? ` The new timezone applies from ${preview.timezone_from}.`
+              : ""}
+          </p>
+        )}
         <p className="row">
           <button className="primary" type="submit">Save</button>
           <span>{status}</span>
@@ -475,6 +616,7 @@ const RENDER = {
   "read-list": ReadList,
   timers: Timers,
   nudges: Nudges,
+  "course-log": CourseLog,
 };
 
 function Dashboard({ email }) {
@@ -537,7 +679,7 @@ function Dashboard({ email }) {
       {data && view === "courses" && (
         <Courses data={data} onOpen={(id) => { setCourseId(id); setView("overview"); }} />
       )}
-      {data && View && <View data={data} />}
+      {data && View && <View data={data} current={!courseId} />}
     </>
   );
 }

@@ -76,6 +76,17 @@ class CourseFiles:
         except OSError:
             return None
 
+    def read_contained(self, path: Path | str) -> str | None:
+        """Dashboard C1. A read for a request path: only a file inside the
+        course files directory, so a stored path can never reach elsewhere."""
+        target = Path(path)
+        try:
+            if self._root.resolve() not in target.resolve().parents:
+                return None
+        except OSError:
+            return None
+        return self.read_path(target)
+
     def write_path(self, target: Path | str, content: str) -> Path:
         """The atomic write, by path. ADR 0013 decision 6: session entries
         are upserted into the planner's file through this same write."""

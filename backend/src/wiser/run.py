@@ -101,7 +101,11 @@ async def amain() -> None:
         alerter=runtime.alerter,
         gateway=runtime.gateway,
         dashboard=build_dashboard_router(
-            settings, db=runtime.db, clock=runtime.clock, telemetry=runtime.telemetry
+            settings,
+            db=runtime.db,
+            clock=runtime.clock,
+            telemetry=runtime.telemetry,
+            watchdog=watchdog,
         ),
     )
     config = uvicorn.Config(

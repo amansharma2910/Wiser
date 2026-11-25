@@ -170,3 +170,45 @@ td {
   flex-wrap: wrap;
   align-items: center;
 }
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.preview {
+  font-weight: 500;
+}
+
+.log-entry + .log-entry {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.log-entry pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  margin: 4px 0 0;
+}
+
+fieldset.calendars {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+}
+
+label.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: normal;
+}
+
+label.check input {
+  width: auto;
+}

@@ -14,6 +14,21 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
+# Google's name for the account's own calendar, and the default set of
+# calendars counted as busy (slot-picker C2).
+PRIMARY = "primary"
+
+
+@dataclass(frozen=True)
+class CalendarInfo:
+    """Slot-picker C2. One calendar the learner can choose to count as busy.
+    The name is shown on the dashboard and never stored or logged; only the
+    id of a chosen calendar is stored."""
+
+    id: str
+    name: str
+    primary: bool
+
 
 @dataclass(frozen=True)
 class BusyBlock:
@@ -49,12 +64,22 @@ class CalendarAdapter(Protocol):
     name: str
 
     async def busy(
-        self, *, connection: CalendarConnection, start: datetime, end: datetime
+        self,
+        *,
+        connection: CalendarConnection,
+        start: datetime,
+        end: datetime,
+        calendars: tuple[str, ...] = (PRIMARY,),
     ) -> list[BusyBlock]:
-        """Busy blocks on the primary calendar between two instants.
+        """Busy blocks across the given calendars between two instants.
 
         Raises CalendarTimeoutError, CalendarAuthError or CalendarError.
         """
+        ...
+
+    async def calendars(self, *, connection: CalendarConnection) -> list[CalendarInfo]:
+        """Slot-picker C2. The calendars the connection can read free and
+        busy time from. Raises like ``busy``."""
         ...
 
     async def revoke(self, *, connection: CalendarConnection) -> None:

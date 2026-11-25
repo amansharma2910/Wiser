@@ -64,7 +64,11 @@ async def main(runtime: Runtime) -> None:
         watchdog=watchdog,
         alerter=runtime.alerter,
         dashboard=build_dashboard_router(
-            settings, db=runtime.db, clock=runtime.clock, telemetry=runtime.telemetry
+            settings,
+            db=runtime.db,
+            clock=runtime.clock,
+            telemetry=runtime.telemetry,
+            watchdog=watchdog,
         ),
     )
     config = uvicorn.Config(
