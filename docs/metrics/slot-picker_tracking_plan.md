@@ -57,22 +57,23 @@ completion. The split by source is this plan's own measure.
 
 ## 5. Event Taxonomy
 
-Five events. **No property carries an event title, attendee, description or
+Six events (`calendars_chosen` added 2026-11-25). **No property carries an event title, attendee, description or
 time range from the calendar.**
 
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
-| `slot_picked` | `course_id`, `purpose` (`first`, `next`, `resume`, `snooze` or `recheck`), `source` (`calendar` or `fixed`), `fallback_reason` (`none`, `not_connected`, `no_free_fit`, `error`, `timeout` or `connection_invalid`, renamed from `token_invalid` in v2), `moved` | When the slot picker returns a time. `moved` is true only for a fire-time re-check that moved the check-in |
+| `slot_picked` | `course_id`, `purpose` (`first`, `next`, `resume`, `snooze` or `recheck`), `source` (`calendar` or `fixed`), `fallback_reason` (`none`, `not_connected`, `no_free_fit`, `error`, `timeout` or `connection_invalid`, renamed from `token_invalid` in v2), `moved`, `deferred_days` (since 2026-11-25) | When the slot picker returns a time. `moved` is true only for a fire-time re-check that moved the check-in. `deferred_days` is how many days C1 moved a next check-in to a less busy day, 0 otherwise |
 | `calendar_call_failed` | `error_class`, `latency_ms` | On a calendar error or timeout |
 | `calendar_connected` | `provider` (`composio`) | When the worker records an `ACTIVE` Composio connection (v2; `user_type` retired with ADR 0015's OAuth app) |
 | `calendar_disconnected` | `reason` (`dashboard`, `revoked` or `migrated`) | On a dashboard disconnect, a revoked or expired connection, or a v1 token dropped by migration 0006 (v2) |
 | `calendar_reconnect_requested` | `reason` | When the one reconnect message is queued |
+| `calendars_chosen` | `count`, `primary_included` | When the worker applies the learner's choice of busy calendars (C2, added 2026-11-25). Never an id or name |
 
 ## 6. Unit Economics
 
 | Measure | Definition | Target | Ceiling |
 | :---- | :---- | :---- | :---- |
-| Calendar calls per study day | Composio free and busy tool calls | 2: the pick, plus the fire-time re-check (S1, a Must since 2026-11-21) | Composio's free plan, 20,000 managed-app calls a month, far above this (v2) |
+| Calendar calls per study day | Composio free and busy tool calls | 2: the pick, plus the fire-time re-check (S1, a Must since 2026-11-21). 3 when C1 looks across candidate days before the pick (one call for all of them, added 2026-11-25) | Composio's free plan, 20,000 managed-app calls a month, far above this (v2) |
 | Model cost | Model spend attributable to slot picking | **Zero**. Slot choice is a pure function | None |
 
 ## 7. Review Checkpoint
@@ -86,6 +87,7 @@ The review answers:
    fixed-slot ones? If not, is the calendar worth keeping?
 2. Did the connection survive the whole course?
 3. What share of fallbacks were a busy calendar, and what share a fault?
+4. Added 2026-11-25: how often did C1 move a check-in (`deferred_days` above 0), and were moved check-ins started within 3 hours at least as often as the rest? If not, turn parameter 62 off.
 
 ## 8. Instrumentation Gate
 

@@ -73,7 +73,7 @@ the review can see whether calendar picks actually help.
 
 ## 5. Event Taxonomy
 
-Nine new events. Two calendar events already exist in the slot-picker plan
+Nine new events, and a tenth, `calendars_chosen`, added 2026-11-25. Two calendar events already exist in the slot-picker plan
 (amended for v2 on 2026-11-25) and are reused, not redefined. **No property
 carries an email, a token, a link code, a setting's value or any course
 content.** Settings changes name fields, never values.
@@ -84,12 +84,13 @@ content.** Settings changes name fields, never values.
 | `telegram_link_requested` | none | When the worker queues a link code |
 | `telegram_link_completed` | `attempts` | When a code is accepted |
 | `telegram_link_failed` | `reason` (`wrong`, `expired`, `reused`, `locked`) | When a code is refused |
-| `dashboard_view_opened` | `view` (`overview`, `mastery`, `trend`, `history`, `read_list`, `timers`, `nudges`, `past_courses`, `settings`) | When the API serves a view route, at most once per view per hour |
+| `dashboard_view_opened` | `view` (`overview`, `mastery`, `trend`, `history`, `read_list`, `timers`, `nudges`, `past_courses`, `settings`, and `course_log` since 2026-11-25) | When the API serves a view route, at most once per view per hour. The health strip and settings preview (S1, S3) emit nothing, and preview picks never emit `slot_picked` |
 | `settings_change_submitted` | `fields`, `outcome` (`accepted` or `refused`), `refusal` (`timezone`, `slot_outside_window`, `window_overlaps_quiet_hours`, or none) | In the API, after validation |
 | `settings_change_applied` | `fields`, `apply_latency_ms`, `checkin_repicked`, `held_recomputed`, `timezone_deferred` | In the worker commit that applies the change |
 | `calendar_connect_started` | none | When the API returns the Composio redirect |
 | `calendar_connect_failed` | `status` (`failed`, `expired`, `inactive`, `revoked`) | When the status poll sees a terminal status |
 | `calendar_connected`, `calendar_disconnected`, `calendar_reconnect_requested`, `slot_picked` | as in the slot-picker plan | Reused |
+| `calendars_chosen` | `count`, `primary_included` | When the worker applies a choice of busy calendars (slot-picker C2, added 2026-11-25). Never a calendar id or name |
 
 ## 6. Unit Economics
 

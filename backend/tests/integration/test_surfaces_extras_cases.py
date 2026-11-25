@@ -410,7 +410,7 @@ class TestLeastBusyDays:
 
     async def test_a_less_busy_later_day_takes_the_check_in(
         self, worker, db, clock, settings, model_client, search_adapter, calendar_adapter,
-        slot_picker,
+        slot_picker, telemetry,
     ):  # fmt: skip
         course = await self._course(worker, db, clock, settings, model_client, search_adapter, 5)
         await connect(db)
@@ -420,6 +420,7 @@ class TestLeastBusyDays:
         pick = await slot_picker.next_checkin(course, now=clock.now(), purpose="next")
         assert pick.at.date() == first + timedelta(days=2)
         assert pick.source == "calendar"
+        assert telemetry.properties_for(Event.SLOT_PICKED)[-1]["deferred_days"] == 2
         [busy_call] = [c for c in calendar_adapter.calls if c["op"] == "busy"][:1]
         assert busy_call["end"].date() == first + timedelta(days=2), "one call for every day"
 

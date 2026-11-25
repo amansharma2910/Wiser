@@ -224,9 +224,9 @@ class SlotPicker:
                 for instant in await checkin_dates(conn, course.id)
             ]
         today = now.astimezone(self.tz).date()
-        day = next_study_day(today, delivered, course.active_days)
-        day = await self._least_busy(course, day, delivered)
-        return await self.pick_on(course, day, purpose=purpose)
+        first = next_study_day(today, delivered, course.active_days)
+        day = await self._least_busy(course, first, delivered)
+        return await self.pick_on(course, day, purpose=purpose, deferred_days=(day - first).days)
 
     async def _least_busy(self, course: CourseRecord, first: date, delivered: list[date]) -> date:
         """Slot-picker C1. With fewer than seven active days, a later day may
@@ -347,6 +347,7 @@ class SlotPicker:
         *,
         purpose: str,
         not_before: datetime | None = None,
+        deferred_days: int = 0,
     ) -> Pick:
         """A slot on ``day``. ``not_before`` keeps a pick out of the past
         (ADR 0018 decision 5); the fixed slot is returned as is, and a caller
@@ -363,10 +364,12 @@ class SlotPicker:
                 not_before=not_before,
             )
             if fit is not None:
-                return self._picked(Pick(fit, "calendar", "none", reconnect), purpose)
+                return self._picked(
+                    Pick(fit, "calendar", "none", reconnect), purpose, deferred_days
+                )
             reason = "no_free_fit"
         slot = fixed_slot(day, self._settings.checkin_fixed_slot, self.tz)
-        return self._picked(Pick(slot, "fixed", reason, reconnect), purpose)
+        return self._picked(Pick(slot, "fixed", reason, reconnect), purpose, deferred_days)
 
     async def _busy_on(
         self, course: CourseRecord, day: date
@@ -428,7 +431,7 @@ class SlotPicker:
             Event.CALENDAR_CALL_FAILED, {"error_class": error_class, "latency_ms": latency_ms}
         )
 
-    def _picked(self, pick: Pick, purpose: str) -> Pick:
+    def _picked(self, pick: Pick, purpose: str, deferred_days: int = 0) -> Pick:
         self._telemetry.emit(
             Event.SLOT_PICKED,
             {
@@ -436,6 +439,8 @@ class SlotPicker:
                 "source": pick.source,
                 "fallback_reason": pick.reason,
                 "moved": False,
+                # Slot-picker C1: days the check-in moved for a less busy day.
+                "deferred_days": deferred_days,
             },
         )
         return pick

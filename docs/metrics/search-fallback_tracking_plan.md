@@ -67,14 +67,15 @@ exercised and the review leans on manual test 45; that is not a pass.
 
 ## 5. Event Taxonomy
 
-One new event and new properties on four existing material-researcher
+One new event, a second (`search_circuit_opened`) added 2026-11-25, and new properties on four existing material-researcher
 events, amended in that plan on 2026-11-25. **No property carries a query,
 URL or page text.**
 
 | Event | Properties | Fires at |
 | :---- | :---- | :---- |
-| `search_completed` | `course_id`, `topic_index`, `provider` (`exa` or `octen`), `fallback`, `outcome` (`ok`, `empty`, `transient`, `auth`), `hits`, `latency_ms` | In the researcher, immediately after each provider call returns or raises. New |
-| `search_issued` | gains `provider`, `fallback` | Existing, before each provider call |
+| `search_completed` | `course_id`, `topic_index`, `provider` (`exa` or `octen`), `fallback`, `outcome` (`ok`, `empty`, `transient`, `auth`), `hits`, `latency_ms`, `short_circuit` (since 2026-11-25) | In the researcher, immediately after each provider call returns or raises. New. The same fields, without `course_id` and `topic_index`, are written to the `search_calls` table for the health view's 24 hour counter (S2) |
+| `search_issued` | gains `provider`, `fallback`, and `short_circuit` since 2026-11-25 | Existing, before each provider call |
+| `search_circuit_opened` | `provider` (`exa`), `failures`, `minutes` | When repeated Exa errors open the short circuit (C1, added 2026-11-25). New |
 | `candidate_accepted` | gains `provider` | Existing |
 | `candidate_rejected` | gains `provider`; `reason` gains `judgement_cap` for an unjudged Octen hit | Existing |
 | `judgement_escalated` | gains `provider`; `score_relative` is null for Octen hits | Existing |
