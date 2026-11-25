@@ -296,7 +296,8 @@ class TestTheSlotFunction:
 
 
 class TestTheWeeklyQuota:
-    """SP-AC-7. Every trailing seven-day window holds at most the count."""
+    """SP-AC-7. Every seven-day window over 28 days holds exactly the count
+    when nothing is held or paused (no calendar, so C1 never moves a day)."""
 
     @pytest.mark.parametrize("active", [1, 3, 5, 7])
     def test_twenty_eight_days(self, active):
@@ -312,7 +313,7 @@ class TestTheWeeklyQuota:
             count = sum(
                 1 for d in delivered if window_start <= d < window_start + timedelta(days=7)
             )
-            assert count <= active
+            assert count == active, (active, window_start, count)
         assert len(delivered) == 4 * active
 
     def test_seven_days_a_week_is_every_day(self):

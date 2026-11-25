@@ -9,8 +9,10 @@ Phase 4 shape.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,29 @@ def alembic(*args: str, dsn: str) -> int:
         cwd=Path(__file__).resolve().parents[2],
         check=False,
     ).returncode
+
+
+def environment_seed(dsn: str) -> dict[str, str]:
+    """The schedule values the environment gives a fresh process, which is
+    what migration 0006 seeds the settings row from (ADR 0022 decision 1)."""
+    code = (
+        "import json; from wiser.config import get_settings; s = get_settings(); "
+        "print(json.dumps({'timezone': s.timezone, "
+        "'quiet_hours_start': s.quiet_hours_start.strftime('%H:%M'), "
+        "'quiet_hours_end': s.quiet_hours_end.strftime('%H:%M'), "
+        "'checkin_window_start': s.checkin_window_start.strftime('%H:%M'), "
+        "'checkin_window_end': s.checkin_window_end.strftime('%H:%M'), "
+        "'checkin_fixed_slot': s.checkin_fixed_slot.strftime('%H:%M')}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=dict(os.environ, WISER_DATABASE_URL=dsn),
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+    )
+    return json.loads(result.stdout.strip().splitlines()[-1])
 
 
 async def columns(db, table: str) -> set[str]:
@@ -62,6 +87,23 @@ async def test_migration_0006_converts_backfills_and_reverses(db, migrated_datab
     assert "token_ciphertext" not in await columns(db, "calendar_connections")
     assert await db.fetchval("select provider from read_list_items") == "exa"
     assert await db.fetchval("select count(*) from settings") == 1
+    # P5-AC-1: seeded with the environment's values, not merely present.
+    seeded = await db.fetchrow("select * from settings")
+    expected = environment_seed(migrated_database)
+    assert seeded["timezone"] == expected["timezone"]
+    for name in expected.keys() - {"timezone"}:
+        assert seeded[name].strftime("%H:%M") == expected[name], name
+    # DA-AC-16 on the migrated row itself: the dashboard reads it as needing
+    # reconnection. The one reconnect message for a row of this shape is
+    # TestCase16MigratedConnection.
+    from wiser.calendar.actions import CalendarRoutes
+    from wiser.calendar.fake import FakeCalendarAdapter
+    from wiser.telemetry.base import MemoryTelemetry
+
+    routes = CalendarRoutes(
+        adapter=FakeCalendarAdapter(), db=db, telemetry=MemoryTelemetry(), user_id="u"
+    )
+    assert (await routes.state())["state"] == "needs_reconnecting"
     assert {"transcript", "voice_duration_secs"} <= await columns(db, "events")
 
     assert alembic("downgrade", "0005", dsn=migrated_database) == 0
