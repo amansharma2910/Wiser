@@ -501,7 +501,7 @@ unscheduled.
     dashboard M17 local-development fakes, the startup single-process guard,
     and a secret scan fix), 881c0d7, and 09522aa (parameter 62 off by
     default, as the user chose). 1204 tests pass and eleven import
-    contracts hold. Not pushed or merged. The plans stay `approved` until
+    contracts hold. Pushed and fast-forwarded into `main` on 2026-11-25; manual testing and vendor setup are deferred by the user to the end. The plans stay `approved` until
     release-mode.
     **Status against the plans:** every Must, Should and Could in the three
     Phase 5 plans and in slot-picker v2 is built: dashboard S1 (health
